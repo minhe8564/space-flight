@@ -1,1 +1,132 @@
-<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blue Comet · 우주 비행</title><link rel="stylesheet" href="style.css"><main><header><b><i>✦</i> BLUE COMET</b><span>ARCADE FLIGHT SYSTEM</span><button id="sound">음향 OFF</button></header><section id="stage"><canvas aria-label="블루 코멧 비행 구역"></canvas><div id="hud">SECTOR 01 <em> / </em> AZURE BELT</div><output id="score">◇ 0 / 8</output><div id="menu"><small>▰ ▰ ▰　 FLIGHT MISSION 01</small><h1>BLUE<br><strong>COMET</strong></h1><p id="description">푸른 소행성대를 가로질러 신호 링 8개를 통과하세요.</p><button id="start">▶　비행 시작</button></div><span id="status">●　STANDBY</span><button id="pause" hidden>Ⅱ 일시정지</button></section><footer><div><kbd>W A S D</kbd> / <kbd>↑ ↓ ← →</kbd> 이동　 <kbd>SPACE</kbd> 부스트　 <kbd>P</kbd> 일시정지</div><label>드래그로 이동 · 두 손가락으로 부스트</label><span>BC–01　/　FLIGHT DECK</span></footer></main><script src="game.js"></script></html>
+<!doctype html>
+<html lang="ko">
+  <meta charset="utf-8" />
+  <meta
+    name="viewport"
+    content="width=device-width,initial-scale=1,user-scalable=no"
+  />
+  <title>Blue Comet • Sunset Archipelago</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #171932;
+      color: ivory;
+      font: 14px system-ui;
+      overflow: hidden;
+    }
+    canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      touch-action: none;
+    }
+    #hud {
+      pointer-events: none;
+    }
+    nav,
+    footer,
+    section {
+      position: fixed;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    nav {
+      top: 18px;
+      right: 2vw;
+    }
+    button {
+      font: inherit;
+      font-weight: 700;
+      border: 1px solid #fff6;
+      color: white;
+      background: #141e36ac;
+      padding: 10px 16px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #344264;
+    }
+    section {
+      left: 5vw;
+      bottom: 11vh;
+      align-items: start;
+      flex-direction: column;
+      text-shadow: 0 2px 6px #151c35;
+    }
+    h1 {
+      font: 1000 italic clamp(40px, 6vw, 96px)/1 system-ui;
+      margin: 0;
+      letter-spacing: -0.06em;
+    }
+    small {
+      letter-spacing: 3px;
+    }
+    #start {
+      background: #ffcf75;
+      color: #211d34;
+      border: none;
+      padding: 14px 29px;
+      margin-top: 6px;
+    }
+    footer {
+      bottom: 0;
+      width: 100%;
+      justify-content: center;
+      padding: 9px;
+      background: #11162abd;
+      font-size: 12px;
+    }
+    label,
+    [hidden] {
+      display: none;
+    }
+    @media (pointer: coarse), (max-width: 740px) {
+      footer span {
+        display: none;
+      }
+      label {
+        display: block;
+      }
+      nav {
+        top: 52px;
+      }
+      button {
+        font-size: 12px;
+        padding: 8px;
+      }
+      section {
+        bottom: 8vh;
+        font-size: 12px;
+      }
+    }
+  </style>
+  <canvas id="world"></canvas
+  ><canvas id="hud"></canvas>
+  <nav>
+    <button id="view">조종석</button><button id="sound">음향 OFF</button
+    ><button id="pause" hidden>일시정지</button>
+  </nav>
+  <section id="menu">
+    <small>01　 /　 SUNSET ARCHIPELAGO</small>
+    <h1>BLUE COMET</h1>
+    <div id="message">
+      섬 사이를 비행하며 금빛 링 8개를 순서대로 통과하세요.
+    </div>
+    <button id="start">▶　비행 시작</button>
+  </section>
+  <footer>
+    <span
+      >W / ↑ 상승　 S / ↓ 하강　　 A D / ← → 선회　　 Q E 롤　　 SPACE
+      부스트　　 C 시점　　 P 일시정지</span
+    ><label>드래그로 상승 · 하강 · 선회　 두 손가락 부스트</label>
+  </footer>
+  <script src="three.min.js"></script>
+  <script src="game.js"></script>
+</html>
