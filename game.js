@@ -32,7 +32,7 @@ onresize = resize;
 resize();
 scene.fog = new T.Fog(0x080e26, 500, 2300);
 scene.add(new T.HemisphereLight(0xc2d9ff, 0x504188, 1.36));
-const sun = new T.DirectionalLight(0xbfe0ff, 2.3);
+const sun = new T.DirectionalLight(0xfff1d6, 2.3);
 sun.position.set(-600, 390, -900);
 scene.add(sun);
 const solarCenter = vec(-4450, 1750, -9800);
@@ -73,12 +73,14 @@ void main(){
    }
  }
  float radius=distance(d,sunAxis);
- col+=air*vec3(.42,.66,.8)*exp(-8.*radius);
- col+=vec3(.24,.54,1.)*(.23*exp(-90.*radius)+.75*exp(-380.*radius));
+ float halo=exp(-3.2*radius);
+ col+=vec3(.68,.43,.17)*halo*(.48+.52*air);
+ col+=vec3(1.,.82,.44)*exp(-14.*radius);
+ col+=vec3(1.,.87,.62)*(.23*exp(-90.*radius)+.75*exp(-380.*radius));
  if(radius<.013){
    vec3 side=normalize(cross(sunAxis,vec3(0.,1.,0.)));
    vec2 disk=vec2(dot(d,side),dot(d,cross(side,sunAxis)))/.026+.5;
-   col=vec3(.77,.9,1.)*(.83+.17*texture2D(solar,disk).r);
+   col=vec3(1.3,1.24,1.1)*(.83+.17*texture2D(solar,disk).r);
  }
  gl_FragColor=vec4(col,1.);
 }`,
@@ -148,11 +150,11 @@ void main(){
   float glitter=.5*chop+.34*ripple+.16*swell;
   float threshold=.86-.35*shine;
   float fleck=smoothstep(threshold,threshold+.045,glitter);
-  water+=vec3(.22,.38,.48)*shine*(.16+wave*.44);
-  water=mix(water,vec3(.86,.98,1.),fleck);
+  water+=vec3(.83,.57,.24)*shine*(.16+wave*.44);
+  water=mix(water,vec3(1.,.99,.95),fleck);
   float air=1.-smoothstep(480.,1800.,cameraPosition.y);
   float haze=smoothstep(450.,3350.,dist);
-  water=mix(water,vec3(.32,.56,.78),haze);
+  water=mix(water,vec3(.32,.56,.78)+vec3(.39,.24,.075)*sqrt(shine),haze);
   gl_FragColor=vec4(water,air*(1.-smoothstep(2600.,3750.,dist)));
 }`,
   }),
@@ -795,10 +797,10 @@ function deployFleet() {
 }
 function clearBattle() {
   for (const list of [enemies, effects, bolts]) {
-    for (const item of list) scene.remove(item.model);
+    for (const item of list) removeEffect(item);
     list.length = 0;
   }
-  wave = fireDelay = damageFlash = nextWave = 0;
+  wave = shake = fireDelay = damageFlash = nextWave = 0;
   shield = 100;
   locked = null;
   ship.rotation.set(0, 0, 0, "YXZ");
@@ -820,23 +822,144 @@ function soundEffect(hz, duration) {
   oscillator.start();
   oscillator.stop(audio.currentTime + duration);
 }
+// Reuse the same geometry and shader program for every detonation.
+const flarePlane = new T.PlaneGeometry(2, 2);
+const flarePool = [];
+const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+let shake = 0;
+function flareMesh() {
+  return new T.Mesh(
+    flarePlane,
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { time, ignition: { value: 0 } },
+      vertexShader: `
+varying vec2 p;
+void main(){
+  p=position.xy;
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+}`,
+      fragmentShader: `
+varying vec2 p;
+uniform float time, ignition;
+float hash(vec2 v){
+  vec3 q=fract(v.xyx*.1031);
+  q+=dot(q,q.yzx+33.33);
+  return fract((q.x+q.y)*q.z);
+}
+float noise(vec2 v){
+  vec2 i=floor(v),f=fract(v);
+  f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+             mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+void main(){
+  float t=max(0.,time-ignition);
+  float r=length(p);
+  if(r>1.)discard;
+  float flash=exp(-12.*t);
+  float shock=exp(-90.*abs(r-.93*(1.-exp(-5.*t))))*exp(-4.*t);
+  float radius=.09+.35*(1.-exp(-6.*t))+.13*t;
+  vec2 q=(p-vec2(0.,.11*t*t))/radius;
+  vec2 v=q*2.8+fract(ignition)*63.-vec2(0.,t);
+  float cloud=.55*noise(v)+.27*noise(v*2.3+t)+.13*noise(v*5.2-t)+.05*noise(v*13.);
+  float density=1.-length(q)+(cloud-.5)*1.35;
+  float heat=clamp(.52+density*.72-t*1.55,0.,1.);
+  vec3 col=mix(vec3(.085,.077,.105)+.19*cloud,vec3(.93,.16,.018),smoothstep(.0,.32,heat));
+  col=mix(col,vec3(1.,.75,.12),smoothstep(.32,.66,heat));
+  col=mix(col,vec3(1.,1.,.9),smoothstep(.64,.9,heat));
+  float opacity=smoothstep(-.18,.17,density)*(1.-smoothstep(.52,1.35,t));
+  float glow=exp(-4.*r-3.*t)+flash*(exp(-3.*r)+exp(-65.*abs(p.y)-2.*r));
+  float light=(glow+shock)*(1.-smoothstep(.78,1.,r));
+  gl_FragColor=vec4(mix(col,vec3(1.,.73,.36),clamp(light,0.,1.))+light*.48,
+                    clamp(opacity+light,0.,1.));
+}`,
+    }),
+  );
+}
+function removeEffect(item) {
+  scene.remove(item.model);
+  if (item.flare) flarePool.push(item.model);
+}
+function detonate(point, kind) {
+  const size = 1 + kind * 0.32;
+  const model = flarePool.pop() || flareMesh();
+  model.position.copy(point);
+  model.scale.setScalar(56 * size);
+  model.quaternion.copy(camera.quaternion);
+  model.material.uniforms.ignition.value = clock;
+  scene.add(model);
+  effects.push({ model, flare: true, life: 1.35 });
+  shake = min(
+    1,
+    shake + (165 * size) / max(100, camera.position.distanceTo(point)),
+  );
+  burst(point, 52 + kind * 12);
+  blastSound(size);
+}
+let blastNoise;
+function blastSound(size) {
+  if (!audio || !$("sound").textContent.includes("ON")) return;
+  if (!blastNoise) {
+    blastNoise = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
+    const samples = blastNoise.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+  }
+  const now = audio.currentTime;
+  const noise = audio.createBufferSource();
+  noise.buffer = blastNoise;
+  const filter = audio.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.setValueAtTime(6200, now);
+  filter.frequency.exponentialRampToValueAtTime(230, now + 0.24);
+  const boom = audio.createOscillator();
+  boom.frequency.setValueAtTime(119, now);
+  boom.frequency.exponentialRampToValueAtTime(32, now + 0.29);
+  for (const source of [noise, boom]) {
+    const level = audio.createGain();
+    const duration = (source === noise ? 0.88 : 0.46) * size;
+    level.gain.setValueAtTime(0, now);
+    level.gain.linearRampToValueAtTime(
+      source === noise ? 0.32 : 0.1,
+      now + 0.006,
+    );
+    level.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    (source === noise ? noise.connect(filter) : boom)
+      .connect(level)
+      .connect(audio.destination);
+    source.start(now);
+    source.stop(now + duration);
+  }
+}
+function shakeView() {
+  if (reducedMotion?.matches || shake < 0.002) return;
+  const amount = shake * (cockpit ? 0.65 : 1);
+  camera.rotateX(amount * (0.016 * sin(clock * 83) + 0.009 * cos(clock * 51)));
+  camera.rotateY(amount * 0.014 * sin(clock * 67));
+  camera.rotateZ(amount * 0.023 * cos(clock * 45));
+}
 function burst(point, count) {
   for (let i = 0; i < count; i++) {
+    const fragment = count > 4 && i % 5 === 0;
     const model = new T.Mesh(
       cube,
-      pigment([0xff6230, 0xffc552, 0xfff6d2][i % 3]),
+      fragment ? armor : pigment([0xff6230, 0xffc552, 0xfff6d2][i % 3]),
     );
     model.position.copy(point);
-    model.scale.setScalar(1 + random() * 3);
+    const velocity = vec(random() - 0.5, random() - 0.5, random() - 0.5)
+      .normalize()
+      .multiplyScalar(38 + random() * 145);
+    model.lookAt(velocity.clone().add(point));
+    if (fragment) model.scale.set(1.2, 2.3, 2 + random() * 4);
+    else model.scale.set(0.55, 0.55, 3 + random() * 10);
     scene.add(model);
     effects.push({
       model,
-      life: 0.22 + random() * 0.48,
-      velocity: vec(
-        random() - 0.5,
-        random() - 0.5,
-        random() - 0.5,
-      ).multiplyScalar(110),
+      velocity,
+      fragment,
+      spark: !fragment,
+      life: fragment ? 1.2 : 0.18 + random() * 0.65,
     });
   }
 }
@@ -888,8 +1011,7 @@ function fire() {
   if (!locked) return;
   burst(target, 4);
   if (--locked.hp > 0) return;
-  burst(target, 35);
-  soundEffect(155, 0.45);
+  detonate(target, locked.kind);
   scene.remove(locked.model);
   enemies.splice(enemies.indexOf(locked), 1);
   locked = null;
@@ -963,19 +1085,31 @@ function battle(dt) {
     }
   }
   if (mode !== "fly") return;
+  shake *= Math.exp(-6.5 * dt);
   damageFlash = max(0, damageFlash - dt);
   for (const list of [effects, bolts]) {
     for (let i = list.length - 1; i >= 0; i--) {
       const item = list[i];
       if (item.velocity) item.model.position.addScaledVector(item.velocity, dt);
+      if (item.flare) item.model.quaternion.copy(camera.quaternion);
+      if (item.fragment || item.spark) {
+        item.velocity.multiplyScalar(Math.exp(-dt * (item.spark ? 2.6 : 1.7)));
+        if (item.fragment) {
+          item.model.rotateX(7 * dt);
+          item.model.rotateY(4 * dt);
+        } else if (item.life < 0.32) item.model.material = pigment(0xff601a);
+        if (item.life < 0.24)
+          item.model.scale.multiplyScalar(Math.exp(-12 * dt));
+      }
       if (item.damage && position.distanceTo(item.model.position) < 15) {
         shield = max(0, shield - item.damage);
         damageFlash = 0.32;
+        shake = min(1, shake + 0.33);
         item.life = 0;
         soundEffect(96, 0.26);
       }
       if ((item.life -= dt) <= 0) {
-        scene.remove(item.model);
+        removeEffect(item);
         list.splice(i, 1);
       }
     }
@@ -1189,7 +1323,7 @@ function fly(dt) {
   else if (climb) pitch = clamp(pitch + climb * 0.8 * dt, -1.35, 1.35);
   else pitch = ease(pitch, 0, 2.6, dt);
   // Ease out of dives before skimming the water, even at full boost.
-  pitch = max(pitch, -max(0, position.y - 14) * 2.4 / speed);
+  pitch = max(pitch, (-max(0, position.y - 14) * 2.4) / speed);
   const distance = speed * dt;
   position.x -= sin(heading) * cos(pitch) * distance;
   position.z -= cos(heading) * cos(pitch) * distance;
@@ -1523,6 +1657,8 @@ function frame(now) {
   updateDust();
   camera.updateMatrixWorld();
   if (mode === "ready" || mode === "fly") battle(dt);
+  // Keep targeting independent of the visual impact.
+  shakeView();
   renderer.render(scene, camera);
   instruments();
 }
