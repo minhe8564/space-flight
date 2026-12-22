@@ -24,8 +24,8 @@ function resize() {
 }
 onresize = resize;
 resize();
-scene.fog = new T.Fog(0xffd3b3, 280, 2550);
-scene.add(new T.HemisphereLight(0xffeee1, 0xa699d6, 1.65));
+scene.fog = new T.Fog(0x080e26, 500, 2300);
+scene.add(new T.HemisphereLight(0xddeaff, 0x9786e8, 1.65));
 const sun = new T.DirectionalLight(0xffe2ae, 2.15);
 sun.position.set(-600, 390, -900);
 scene.add(sun);
@@ -47,16 +47,40 @@ float noise(vec2 p){
 }
 void main(){
  vec3 d=normalize(ray);
- float dist=distance(d,normalize(vec3(-.49,.215,-1.)));
- vec3 col=mix(vec3(1.,.84,.69),vec3(.73,.55,.73),smoothstep(.01,.4,d.y));
- col=mix(col,vec3(.12,.21,.46),smoothstep(.3,.95,d.y));
- col+=vec3(.34,.22,.075)*exp(-dist*4.);
- if(dist<.077)col=vec3(1.,1.,.91);
- if(d.y>.02){
- vec2 uv=d.xz/(d.y+.015)*vec2(1.3,3.)+time*.015;
- float v=noise(uv)*.56+noise(uv*2.7)*.27+noise(uv*7.)*.12+noise(uv*19.)*.05;
- float a=smoothstep(.51,.56,v)*smoothstep(.025,.16,d.y);
- col=mix(col,mix(vec3(1.,.82,.73),vec3(.47,.43,.63),floor(smoothstep(.53,.8,v)*6.)/6.),a*.88);
+
+ vec2 uv=vec2(atan(d.x,-d.z),asin(d.y));
+ float clouds=0.;
+ vec2 p=d.xy*3.7+d.z*1.3;
+ for(int i=0;i<6;i++){
+   clouds+=(noise(p)-.5)*exp2(-float(i)*.73);
+   p=mat2(1.8,1.1,-1.1,1.8)*p+4.;
+ }
+ float band=exp(-4.*abs(d.y-.39*d.x+.17+clouds*.36));
+ vec3 col=vec3(.012,.019,.065)+mix(vec3(.07,.32,.59),vec3(.55,.13,.49),smoothstep(-.6,.6,d.x))*band*max(.04,.62+clouds);
+ for(int i=0;i<3;i++){
+   vec2 cell=uv*(95.+float(i)*123.);
+   float seed=hash(floor(cell));
+   float star=length(fract(cell)-.5);
+   if(seed>.961)col+=vec3(.85,.91,1.)*(1.-smoothstep(.015,.17,star))*(.8+.2*sin(time*2.+seed*712.));
+ }
+ // Project the gas giant and its tilted rings onto the celestial sphere.
+ vec3 axis=normalize(vec3(.54,.076,-1.));
+ vec3 side=normalize(cross(axis,vec3(0,1,0)));
+ vec2 q=vec2(dot(d,side),dot(d,cross(side,axis)))/.205;
+ q=mat2(.94,-.34,.34,.94)*q;
+ float r=length(q);
+ if(dot(d,axis)>0.){
+   col+=vec3(.1,.42,.8)*exp(-abs(r-1.)*17.);
+   if(r<1.){
+     vec3 n=vec3(q,sqrt(1.-r*r));
+     float light=max(0.,dot(n,normalize(vec3(-.9,.72,.18))));
+     float stripe=noise(vec2(q.y*30.+2.*noise(q*4.),.5));
+     col=mix(vec3(.025,.035,.115),mix(vec3(.23,.34,.77),vec3(.73,.96,1.),stripe),light)
+         +pow(1.-n.z,3.)*vec3(.24,.58,.9);
+   }
+   float ring=length(q*vec2(1.,5.8));
+   if((q.y<0.||r>1.)&&ring>1.31&&ring<2.02)
+     col=mix(col,vec3(.87,.79,1.),(.18+.62*noise(vec2(ring*95.,1.)))*smoothstep(.01,.04,abs(ring-1.68)));
  }
  gl_FragColor=vec4(col,1.);
 }`,
@@ -64,125 +88,35 @@ void main(){
 );
 sky.renderOrder = -2;
 scene.add(sky);
-// Periodic terrain keeps the coastline continuous across tile boundaries.
-const size = 4800,
-  divisions = 320;
-function height(x, z) {
-  const u = (x * tau) / size,
-    v = (z * tau) / size;
-  const ridge = abs(sin(u + 0.36 * sin(3 * v) + 0.1 * sin(7 * v)));
-  const detail =
-    sin(7 * u + 3 * v) * cos(5 * v - u) * 44 +
-    sin(16 * u - 9 * v) * cos(12 * v) * 20 +
-    sin(35 * u + 19 * v) * cos(27 * v) * 10 +
-    sin(69 * u - 57 * v) * 4;
-  return (
-    -68 + ridge * (195 + 105 * cos(4 * v + u) + 60 * sin(6 * u + v)) + detail
-  );
+// Local particles supply translational parallax against the distant sky.
+const dust = new T.InstancedMesh(
+  new T.BoxGeometry(),
+  new T.MeshBasicMaterial({ color: 0xc4ddff }),
+  1200,
+);
+dust.frustumCulled = false;
+scene.add(dust);
+const grains = Array.from({ length: dust.count }, () =>
+  vec(random() * 360, random() * 360, random() * 360),
+);
+const particle = new T.Object3D();
+function updateDust() {
+  const wrap = (v) => v - 360 * Math.round(v / 360);
+  particle.quaternion.copy(ship.quaternion);
+  grains.forEach((g, i) => {
+    const offset = particle.position.subVectors(g, position);
+    offset.set(wrap(offset.x), wrap(offset.y), wrap(offset.z));
+    const scale =
+      0.085 *
+      min(1, offset.length() / 45) *
+      clamp((180 - offset.length()) / 45, 0, 1);
+    particle.scale.set(scale, scale, scale * (5 + boost * 45));
+    offset.add(position);
+    particle.updateMatrix();
+    dust.setMatrixAt(i, particle.matrix);
+  });
+  dust.instanceMatrix.needsUpdate = true;
 }
-const land = new T.PlaneGeometry(size, size, divisions, divisions).rotateX(
-  -PI / 2,
-);
-const vertices = land.attributes.position,
-  colors = [],
-  depth = [];
-for (let i = 0; i < vertices.count; i++) {
-  const x = vertices.getX(i),
-    z = vertices.getZ(i),
-    h = height(x, z);
-  vertices.setY(i, h);
-  depth.push(h);
-  const color = new T.Color(
-    h < 6
-      ? 0xffd396
-      : h < 100
-        ? 0x94a24d
-        : h < 158
-          ? 0x78874f
-          : h < 235
-            ? 0x786374
-            : 0xb6a3a1,
-  );
-  color.multiplyScalar(
-    0.68 + random() * 0.36 + 0.13 * sin(x * 0.05 + z * 0.07),
-  );
-  colors.push(...color.toArray());
-}
-land.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
-land.computeVertexNormals();
-const tile = new T.Group();
-tile.add(
-  new T.Mesh(
-    land,
-    new T.MeshLambertMaterial({ vertexColors: true, flatShading: true }),
-  ),
-);
-const ocean = new T.PlaneGeometry(size, size, divisions, divisions).rotateX(
-  -PI / 2,
-);
-ocean.setAttribute("shore", new T.Float32BufferAttribute(depth, 1));
-tile.add(
-  new T.Mesh(
-    ocean,
-    new T.ShaderMaterial({
-      uniforms: { time },
-      vertexShader: `attribute float shore;
-varying float h;varying vec3 p;
-void main(){h=shore;p=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
-      fragmentShader: `varying float h;varying vec3 p;uniform float time;
-void main(){
- vec3 eye=p-cameraPosition;
- float f=sin(p.x*.33+sin(p.z*.17+time)*1.8)+sin(p.z*1.25+time*2.)+sin(p.z*.69+p.x*.11-time);
- float glint=pow(max(0.,dot(normalize(eye.xz),normalize(vec2(-.49,-1.)))),60.);
- vec3 col=mix(vec3(.11,.24,.45),vec3(.19,.81,.81),exp(min(0.,h*.057)));
- col+=.025*floor(f*1.8)+glint*vec3(.5,.32,.2);
- if(f>2.89-glint*1.95||h>-1.8+f*.6)col=vec3(1.,.95,.81);
- gl_FragColor=vec4(mix(col,vec3(1.,.827,.7),smoothstep(280.,2550.,length(eye))),1.);
-}`,
-    }),
-  ),
-);
-const treeCount = 21000;
-const trees = new T.InstancedMesh(
-  new T.IcosahedronGeometry(1, 0),
-  new T.MeshLambertMaterial({ flatShading: true }),
-  treeCount,
-);
-const dummy = new T.Object3D();
-let count = 0;
-for (let i = 0; i < 100000 && count < treeCount; i++) {
-  const x = (random() - 0.5) * size,
-    z = (random() - 0.5) * size,
-    h = height(x, z);
-  if (h < 8 || h > 155 || sin(x * 0.023 + z * 0.014) + cos(z * 0.026) < -0.76)
-    continue;
-  const r = 6 + random() * 10;
-  dummy.position.set(x, h + r * 0.45, z);
-  dummy.scale.set(r, r * (1 + random() * 0.8), r);
-  dummy.rotation.y = random() * 6;
-  dummy.updateMatrix();
-  trees.setMatrixAt(count, dummy.matrix);
-  const value = sin(x * 0.025) + cos(z * 0.019) + random();
-  trees.setColorAt(
-    count++,
-    new T.Color(
-      value < -0.5
-        ? 0x344c48
-        : value < 0.25
-          ? 0x943749
-          : value < 1.3
-            ? 0xde5524
-            : 0xffaa29,
-    ).multiplyScalar(0.6 + random() * 0.45),
-  );
-}
-trees.count = count;
-tile.add(trees);
-const tiles = Array.from({ length: 4 }, () => {
-  const group = tile.clone();
-  scene.add(group);
-  return group;
-});
 const ship = new T.Group(),
   cube = new T.BoxGeometry();
 scene.add(ship);
@@ -289,7 +223,7 @@ function updateTrails() {
 const route = Array.from({ length: 8 }, (_, i) => {
   const z = 380 - i * 440,
     x = i === 0 ? 0 : 210 * sin(i * 1.3);
-  return vec(x, max(112 + 35 * cos(i * 1.1), height(x, z) + 88), z);
+  return vec(x, 147 + 80 * sin(i * 1.1), z);
 });
 const rings = route.map((p, i) => {
   const mesh = new T.Mesh(
@@ -345,6 +279,7 @@ function start() {
   $("pause").hidden = false;
 }
 function stop(state, text) {
+  mouse = null;
   mode = state;
   keys.clear();
   touch.clear();
@@ -367,6 +302,7 @@ $("view").onclick = toggle;
 onkeydown = (e) => {
   if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
   if (e.repeat) return;
+  if (/^(Arrow|Key[WASD])/.test(e.code)) mouse = null;
   keys.add(e.code);
   if (e.code === "KeyP") pause();
   if (e.code === "KeyC") toggle();
@@ -381,12 +317,27 @@ onblur = () => {
   touch.clear();
   if (mode === "fly") pause();
 };
+let mouse = null;
+function axis(value) {
+  return Math.sign(value) * clamp((abs(value) - 0.065) / 0.85, 0, 1);
+}
 const world = $("world");
+world.onpointerleave = () => {
+  mouse = null;
+};
 world.onpointerdown = (e) => {
+  if (e.pointerType === "mouse") return;
   world.setPointerCapture(e.pointerId);
   touch.set(e.pointerId, { x: e.clientX, y: e.clientY, dx: 0, dy: 0 });
 };
 world.onpointermove = (e) => {
+  if (e.pointerType === "mouse" && mode === "fly") {
+    mouse = {
+      dx: axis((2 * e.clientX) / innerWidth - 1),
+      dy: axis(1 - (2 * e.clientY) / innerHeight),
+    };
+    return;
+  }
   const p = touch.get(e.pointerId);
   if (p) {
     p.dx = clamp((e.clientX - p.x) / 75, -1, 1);
@@ -396,7 +347,7 @@ world.onpointermove = (e) => {
 world.onpointercancel = world.onpointerup = (e) => touch.delete(e.pointerId);
 const down = (...codes) => Number(codes.some((code) => keys.has(code)));
 function fly(dt) {
-  const drag = touch.values().next().value;
+  const drag = touch.values().next().value ?? mouse;
   const turn =
     drag?.dx ?? down("KeyD", "ArrowRight") - down("KeyA", "ArrowLeft");
   const climb = drag?.dy ?? down("KeyW", "ArrowUp") - down("KeyS", "ArrowDown");
@@ -407,13 +358,14 @@ function fly(dt) {
   if (!down("KeyQ", "KeyE"))
     roll = ease(Math.atan2(sin(roll), cos(roll)), 0, 5, dt);
   heading += (sin(bank) * dt * 1.06 * 112) / speed;
-  pitch = clamp(pitch + climb * 1.06 * dt, -1.35, 1.35);
-  if (!climb) pitch = ease(pitch, 0, 2.6, dt);
+  if (mouse) pitch = ease(pitch, climb * 1.18, 4.4, dt);
+  else if (climb) pitch = clamp(pitch + climb * 1.06 * dt, -1.35, 1.35);
+  else pitch = ease(pitch, 0, 2.6, dt);
   const distance = speed * dt;
   position.x -= sin(heading) * cos(pitch) * distance;
   position.z -= cos(heading) * cos(pitch) * distance;
   position.y += sin(pitch) * distance;
-  if (position.y > 1500) position.y = 1500;
+
   if (
     position.distanceTo(route[score]) < 44 &&
     abs(
@@ -426,8 +378,6 @@ function fly(dt) {
     score++;
     if (score === 8) stop("end", "임무 완료 · 신호 링 8개 통과");
   }
-  if (position.y < max(0, height(position.x, position.z)) + 2)
-    stop("end", "충돌 · 신호 링 " + score + " / 8 통과");
 }
 function instruments() {
   const w = innerWidth,
@@ -546,9 +496,9 @@ function instruments() {
     c.font = "bold " + r * 0.22 + "px monospace";
     c.textAlign = "center";
     c.fillStyle = "#f9dea3";
-    c.fillText("AGL", 0, -r * 0.52);
+    c.fillText("RANGE", 0, -r * 0.52);
     c.fillText(
-      Math.round(position.y - max(0, height(position.x, position.z))) + " M",
+      Math.round(route[score]?.distanceTo(position) ?? 0) + " M",
       0,
       -r * 0.18,
     );
@@ -636,19 +586,8 @@ function frame(now) {
       .copy(position)
       .add(vec(0, 2.8, distance).applyQuaternion(camera.quaternion));
   }
-  if (!cockpit) {
-    const floor = max(0, height(camera.position.x, camera.position.z)) + 4;
-    if (camera.position.y < floor) {
-      camera.position.y = floor;
-      camera.lookAt(position);
-    }
-  }
   sky.position.copy(camera.position);
-  tiles.forEach((tile, i) => {
-    const x = Math.floor(position.x / size) + (i % 2),
-      z = Math.floor(position.z / size) + Math.floor(i / 2);
-    tile.position.set(x * size, 0, z * size);
-  });
+  updateDust();
   rings.forEach((ring, i) => (ring.visible = i >= score && i <= score + 1));
   renderer.render(scene, camera);
   instruments();

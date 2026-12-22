@@ -5,7 +5,7 @@
     name="viewport"
     content="width=device-width,initial-scale=1,user-scalable=no"
   />
-  <title>Blue Comet • Sunset Archipelago</title>
+  <title>Blue Comet • Orion Drift</title>
   <style>
     * {
       box-sizing: border-box;
@@ -24,6 +24,9 @@
       height: 100%;
       image-rendering: pixelated;
       touch-action: none;
+    }
+    #world {
+      cursor: crosshair;
     }
     #hud {
       pointer-events: none;
@@ -114,16 +117,14 @@
     ><button id="pause" hidden>일시정지</button>
   </nav>
   <section id="menu">
-    <small>01　 /　 SUNSET ARCHIPELAGO</small>
+    <small>01　 /　 ORION DRIFT</small>
     <h1>BLUE COMET</h1>
-    <div id="message">
-      섬 사이를 비행하며 금빛 링 8개를 순서대로 통과하세요.
-    </div>
+    <div id="message">성운을 가로질러 금빛 링 8개를 순서대로 통과하세요.</div>
     <button id="start">▶　비행 시작</button>
   </section>
   <footer>
     <span
-      >W / ↑ 상승　 S / ↓ 하강　　 A D / ← → 선회　　 Q E 롤　　 SPACE
+      >마우스 이동으로 조종 · 중앙에서 직진　 WASD / 방향키　　 Q E 롤　　 SPACE
       부스트　　 C 시점　　 P 일시정지</span
     ><label>드래그로 상승 · 하강 · 선회　 두 손가락 부스트</label>
   </footer>
