@@ -35,11 +35,15 @@ const sky = new T.Mesh(
   new T.ShaderMaterial({
     side: T.DoubleSide,
     depthWrite: false,
-    uniforms: { time },
+    uniforms: {
+      time,
+      solar: { value: new T.TextureLoader().load("textures/sun.jpg") },
+    },
     vertexShader: `varying vec3 ray;
 void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader: `varying vec3 ray;
 uniform float time;
+uniform sampler2D solar;
 float hash(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*45758.23);}
 float noise(vec2 p){
  vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
@@ -63,24 +67,18 @@ void main(){
    float star=length(fract(cell)-.5);
    if(seed>.961)col+=vec3(.85,.91,1.)*(1.-smoothstep(.015,.17,star))*(.8+.2*sin(time*2.+seed*712.));
  }
- // Project the gas giant and its tilted rings onto the celestial sphere.
- vec3 axis=normalize(vec3(.54,.076,-1.));
- vec3 side=normalize(cross(axis,vec3(0,1,0)));
- vec2 q=vec2(dot(d,side),dot(d,cross(side,axis)))/.205;
- q=mat2(.94,-.34,.34,.94)*q;
- float r=length(q);
- if(dot(d,axis)>0.){
-   col+=vec3(.1,.42,.8)*exp(-abs(r-1.)*17.);
-   if(r<1.){
-     vec3 n=vec3(q,sqrt(1.-r*r));
-     float light=max(0.,dot(n,normalize(vec3(-.9,.72,.18))));
-     float stripe=noise(vec2(q.y*30.+2.*noise(q*4.),.5));
-     col=mix(vec3(.025,.035,.115),mix(vec3(.23,.34,.77),vec3(.73,.96,1.),stripe),light)
-         +pow(1.-n.z,3.)*vec3(.24,.58,.9);
-   }
-   float ring=length(q*vec2(1.,5.8));
-   if((q.y<0.||r>1.)&&ring>1.31&&ring<2.02)
-     col=mix(col,vec3(.87,.79,1.),(.18+.62*noise(vec2(ring*95.,1.)))*smoothstep(.01,.04,abs(ring-1.68)));
+
+ vec3 axis=normalize(vec3(-.26,.225,-1.));
+ float radius=distance(d,axis);
+ float plume=noise(d.xy*38.+time*.06)+.35*noise(d.xy*92.-time*.04);
+ float corona=exp(-max(radius-.089,0.)*(12.+9.*plume));
+ col+=vec3(1.,.45,.13)*(corona*(.46+plume)+.22*exp(-2.2*radius));
+ col+=vec3(.9,.49,.25)*exp(-abs(d.y-axis.y)*125.-radius*3.);
+ if(radius<.09){
+   vec2 coord=(d.xy-axis.xy)/.09;
+   vec3 n=normalize(vec3(coord,sqrt(max(0.,1.-dot(coord,coord)))));
+   vec2 uvSun=vec2(.5+atan(n.x,n.z)/6.283+time*.002,.5+asin(n.y)/3.142);
+   col=vec3(1.,.56,.15)+texture2D(solar,uvSun).rgb*vec3(.42,.75,.82)+.26*n.z;
  }
  gl_FragColor=vec4(col,1.);
 }`,
@@ -88,6 +86,161 @@ void main(){
 );
 sky.renderOrder = -2;
 scene.add(sky);
+// A compressed fly-by route. Keep each world outside the playable corridor
+// even when the pilot leaves the route and approaches its centre.
+const loader = new T.TextureLoader();
+const texture = (name) => loader.load("textures/" + name + ".jpg");
+const clouds = texture("earth_clouds");
+const sphere = new T.SphereGeometry(1, 96, 64);
+const planetNames = [
+  "수성",
+  "금성",
+  "지구",
+  "화성",
+  "목성",
+  "토성",
+  "천왕성",
+  "해왕성",
+];
+const worlds = [];
+function planet(name, x, y, z, radius, tint, tilt, phase) {
+  const group = new T.Group();
+  group.rotation.z = tilt;
+  const material = new T.ShaderMaterial({
+    uniforms: {
+      surface: { value: texture(name) },
+      clouds: { value: clouds },
+      time,
+      earth: { value: name === "earth_daymap" },
+      phase: { value: phase },
+      lightDirection: {
+        value: vec(x < 0 ? 0.55 : -0.62, 0.52, 0.33).normalize(),
+      },
+      glow: { value: new T.Color(tint) },
+    },
+    vertexShader: `
+ varying vec3 n, eye;
+ varying vec2 tex;
+ void main(){
+   tex=uv;
+   n=mat3(modelMatrix)*normal;
+   vec4 world=modelMatrix*vec4(position,1.);
+   eye=cameraPosition-world.xyz;
+   gl_Position=projectionMatrix*viewMatrix*world;
+ }`,
+    fragmentShader: `
+ varying vec3 n,eye;
+ varying vec2 tex;
+ uniform sampler2D surface,clouds;
+ uniform bool earth;
+ uniform float time,phase;
+ uniform vec3 glow,lightDirection;
+ void main(){
+   vec3 normal=normalize(n),view=normalize(eye);
+   vec3 light=lightDirection;
+   float daylight=dot(normal,light);
+   float rim=1.-max(0.,dot(normal,view));
+   vec2 coord=vec2(fract(tex.x+phase+time*.002),tex.y);
+   vec3 base=texture2D(surface,coord).rgb;
+   if(earth){
+     float water=smoothstep(.03,.22,base.b-base.r);
+     base=mix(base,vec3(.025,.23,.62),water*.63);
+     base+=water*pow(max(0.,dot(reflect(-light,normal),view)),45.)*.9;
+     float vapor=texture2D(clouds,vec2(fract(coord.x+time*.001),coord.y)).r;
+     base=mix(base,vec3(.98,.98,1.),smoothstep(.05,.92,vapor));
+   }
+   float sunlit=smoothstep(-.15,.38,daylight);
+   vec3 color=base*(.09+sunlit*(.68+.55*max(daylight,0.)))+vec3(.012,.018,.06);
+   color+=glow*(.7*pow(rim,3.)+pow(rim,10.))*(.16+sunlit);
+   gl_FragColor=vec4(color,1.);
+ }`,
+  });
+  group.add(new T.Mesh(sphere, material));
+  const halo = new T.Mesh(
+    sphere,
+    new T.ShaderMaterial({
+      side: T.BackSide,
+      transparent: true,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+      uniforms: material.uniforms,
+      vertexShader: material.vertexShader,
+      fragmentShader: `varying vec3 n,eye;
+   uniform vec3 glow,lightDirection;
+   void main(){
+     vec3 normal=normalize(n);
+     float edge=abs(dot(normal,normalize(eye)));
+     float light=smoothstep(-.5,.6,dot(normal,lightDirection));
+     gl_FragColor=vec4(glow,pow(edge/.47,8.)*(.12+.77*light));
+   }`,
+    }),
+  );
+  halo.scale.setScalar(1.13);
+  group.add(halo);
+  if (name === "saturn" || name === "uranus") {
+    const rings = new T.Mesh(
+      new T.RingGeometry(1.2, 2.24, 192),
+      new T.ShaderMaterial({
+        side: T.DoubleSide,
+        transparent: true,
+        depthWrite: false,
+        uniforms: { icy: { value: name === "uranus" } },
+        vertexShader: `varying vec3 p;
+    void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+        fragmentShader: `varying vec3 p;
+    uniform bool icy;
+    void main(){
+      float r=length(p);
+      float opacity=.54+.13*sin(130.*r)+.09*sin(294.*r)+.09*sin(39.*r);
+      opacity*=smoothstep(.018,.036,abs(r-1.92))*smoothstep(1.2,1.55,r);
+      if(icy)opacity*=.45*step(.68,sin(59.*r));
+      gl_FragColor=vec4(icy?vec3(.53,.86,.98):vec3(1.,.85,.69),opacity);
+    }`,
+      }),
+    );
+    rings.rotation.x = 0.91;
+    group.add(rings);
+  }
+  scene.add(group);
+  worlds.push({ group, center: vec(x, y, z), radius });
+}
+planet("mercury", -326, 184, 218, 55, 0xada6af, 0.03, 0.1);
+planet("venus_atmosphere", 655, -90, -160, 139, 0xffb052, 0.1, 0.55);
+planet("earth_daymap", 585, 332, -680, 222, 0x4bbfff, -0.35, 0.18);
+planet("moon", 308, 499, -770, 67, 0x9487a4, 0.2, 0.37);
+planet("mars", -748, 313, -1060, 123, 0xff7550, -0.4, 0.54);
+planet("jupiter", -980, -375, -1630, 420, 0xffc085, 0.12, 0.5);
+planet("saturn", 1020, -498, -2100, 306, 0xffda98, 0.44, 0.42);
+planet("uranus", -442, 364, -2590, 177, 0x8effff, 1.42, 0.16);
+planet("neptune", 746, 172, -3320, 222, 0x487eff, 0.32, 0.33);
+
+const rocks = new T.InstancedMesh(
+  new T.IcosahedronGeometry(1, 0),
+  new T.MeshLambertMaterial({ flatShading: true, color: 0x95899a, fog: false }),
+  1250,
+);
+const stone = new T.Object3D();
+for (let i = 0; i < rocks.count; i++) {
+  const x = random() * 4500 - 2250;
+  stone.position.set(x, 394 + 0.32 * x + random() * 180, -980 + random() * 450);
+  const r = 2 + random() ** 6 * 18;
+  stone.scale.set(r, r * (0.5 + random()), r * 0.74);
+  stone.rotation.set(random() * tau, random() * tau, random() * tau);
+  stone.updateMatrix();
+  rocks.setMatrixAt(i, stone.matrix);
+}
+scene.add(rocks);
+function updateWorlds() {
+  for (const { group, center, radius } of worlds) {
+    const offset = group.position.subVectors(center, camera.position);
+    const distance = offset.length();
+    // Preserve angular diameter at long range, within the camera far plane.
+    const depth = clamp(distance, radius * 2.6, 3600);
+    offset.setLength(depth).add(camera.position);
+    group.scale.setScalar(radius * min(1, depth / max(distance, 1)));
+  }
+}
+
 // Local particles supply translational parallax against the distant sky.
 const dust = new T.InstancedMesh(
   new T.BoxGeometry(),
@@ -393,7 +546,9 @@ function instruments() {
   c.fillText(
     "◇ " +
       score +
-      "/8   " +
+      "/8  " +
+      (planetNames[score] ?? "완료") +
+      "  " +
       Math.round(speed * 3.6) +
       " KM/H   ALT " +
       Math.round(position.y) +
@@ -588,6 +743,7 @@ function frame(now) {
       .add(vec(0, 2.8, distance).applyQuaternion(camera.quaternion));
   }
   sky.position.copy(camera.position);
+  updateWorlds();
   updateDust();
   rings.forEach((ring, i) => (ring.visible = i >= score && i <= score + 1));
   renderer.render(scene, camera);

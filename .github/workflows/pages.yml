@@ -20,9 +20,9 @@ jobs:
         with:
           persist-credentials: false
       - run: mkdir dist
-      - run: cp index.html game.js three.min.js THREE-LICENSE.txt dist/
+      - run: cp -R index.html game.js three.min.js THREE-LICENSE.txt textures dist/
       - name: Package the same files for Amplify URL deployment
-        run: zip -j dist/space-flight.zip index.html game.js three.min.js THREE-LICENSE.txt
+        run: zip -r dist/space-flight.zip index.html game.js three.min.js THREE-LICENSE.txt textures
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
