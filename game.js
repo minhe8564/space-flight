@@ -92,16 +92,6 @@ const loader = new T.TextureLoader();
 const texture = (name) => loader.load("textures/" + name + ".jpg");
 const clouds = texture("earth_clouds");
 const sphere = new T.SphereGeometry(1, 96, 64);
-const planetNames = [
-  "수성",
-  "금성",
-  "지구",
-  "화성",
-  "목성",
-  "토성",
-  "천왕성",
-  "해왕성",
-];
 const worlds = [];
 function planet(name, x, y, z, radius, tint, tilt, phase) {
   const group = new T.Group();
@@ -373,21 +363,361 @@ function updateTrails() {
     position.needsUpdate = true;
   }
 }
-const route = Array.from({ length: 8 }, (_, i) => {
-  const z = 380 - i * 440,
-    x = i === 0 ? 0 : 210 * sin(i * 1.3);
-  return vec(x, 147 + 80 * sin(i * 1.1), z);
-});
-const rings = route.map((p, i) => {
-  const mesh = new T.Mesh(
-    new T.TorusGeometry(45, 1.7, 6, 48),
-    new T.MeshBasicMaterial({ color: 0xffbf36 }),
+const types = [
+  {
+    name: "요격기",
+    health: 3,
+    radius: 12,
+    color: 0xff374b,
+    interval: 2.7,
+    damage: 7,
+  },
+  {
+    name: "폭격기",
+    health: 6,
+    radius: 18,
+    color: 0xff9226,
+    interval: 3.6,
+    damage: 11,
+  },
+  {
+    name: "순양함",
+    health: 16,
+    radius: 32,
+    color: 0xde69ff,
+    interval: 4,
+    damage: 14,
+  },
+];
+const waves = [
+  [0, 0, 1],
+  [1, 0, 0, 1],
+  [2, 0, 1, 0, 1],
+];
+const enemies = [],
+  effects = [],
+  bolts = [];
+let wave = 0,
+  shield = 100,
+  fireDelay = 0,
+  damageFlash = 0,
+  nextWave = 0,
+  firing = false,
+  shotQueued = false,
+  locked = null;
+const paint = new Map();
+function pigment(color) {
+  if (!paint.has(color)) paint.set(color, new T.MeshBasicMaterial({ color }));
+  return paint.get(color);
+}
+const armor = new T.MeshLambertMaterial({ color: 0x534967 });
+const steel = new T.MeshLambertMaterial({ color: 0xc7bed0 });
+function buildEnemy(kind) {
+  const model = new T.Group();
+  const accent = pigment(types[kind].color);
+  function piece(x, y, z, w, h, d, material = armor, tilt = 0) {
+    const part = new T.Mesh(cube, material);
+    part.position.set(x, y, z);
+    part.scale.set(w, h, d);
+    part.rotation.z = tilt;
+    model.add(part);
+  }
+  piece(0, 0, 0, 6, 5, 15);
+  piece(0, 2, 2, 4, 2, 7, steel);
+  piece(0, 0.6, 7.6, 5, 1.5, 0.5, accent);
+  for (const side of [-1, 1]) {
+    if (kind === 0) {
+      for (const up of [-1, 1]) {
+        piece(7 * side, up * 2, 0, 11, 1.4, 6, steel, up * side * 0.45);
+        piece(12 * side, up * 4.4, 1, 1.8, 1.7, 12, armor);
+        piece(12 * side, up * 4.4, 7, 1.6, 1.5, 1, accent);
+      }
+    } else if (kind === 1) {
+      piece(9 * side, 0, -1, 16, 3, 8, steel);
+      piece(13 * side, 0, 0, 7, 8, 17);
+      piece(13 * side, 0, 9, 5, 5, 2, accent);
+      piece(13 * side, 0, 10, 3, 3, 1, pigment(0xffedb4));
+      piece(15 * side, 5, -5, 2, 7, 6, steel, side * 0.32);
+    } else {
+      piece(12 * side, 0, -3, 22, 9, 36);
+      piece(11 * side, 5, -4, 17, 2, 30, steel);
+      piece(22 * side, 1, -8, 7, 14, 26);
+      piece(22 * side, 1, 6, 5, 11, 2, accent);
+      piece(29 * side, 3, -12, 7, 4, 18, steel);
+      piece(10 * side, 0, 18, 12, 4, 8, steel);
+      piece(10 * side, 0, 22, 10, 2, 1, accent);
+      for (let j = 0; j < 5; j++)
+        piece(side * (5 + j * 3), 3, 15.1, 1.5, 1, 1, accent);
+    }
+  }
+  return model;
+}
+function formation(enemy) {
+  const { slot, kind } = enemy;
+  const phase = clock * (kind === 0 ? 1.15 : 0.54) + slot * 2;
+  const depth = (kind === 2 ? 385 : 235) + abs(slot) * 42 + sin(phase) * 32;
+  const spread = min(0.25, camera.aspect * 0.18);
+  const lateral =
+    depth * (slot * spread * cos(clock * 0.4) + sin(phase) * spread * 0.53);
+  const vertical = depth * (0.085 + 0.094 * cos(phase * 1.35));
+  return vec(lateral, vertical, -depth).applyEuler(ship.rotation).add(position);
+}
+function deployFleet() {
+  waves[wave].forEach((kind, index) => {
+    const model = buildEnemy(kind);
+    const slot = [0, -1, 1, 1.85, -1.85][index];
+    const enemy = {
+      model,
+      slot,
+      kind,
+      hp: types[kind].health,
+      cooldown: 1.4 + index * 0.61,
+    };
+    model.position.copy(formation(enemy));
+    scene.add(model);
+    enemies.push(enemy);
+  });
+}
+function clearBattle() {
+  for (const list of [enemies, effects, bolts]) {
+    for (const item of list) scene.remove(item.model);
+    list.length = 0;
+  }
+  wave = fireDelay = damageFlash = nextWave = 0;
+  shield = 100;
+  locked = null;
+  ship.rotation.set(0, 0, 0, "YXZ");
+  deployFleet();
+}
+function soundEffect(hz, duration) {
+  if (!audio || !$("sound").textContent.includes("ON")) return;
+  const oscillator = audio.createOscillator(),
+    volume = audio.createGain();
+  oscillator.type = "sawtooth";
+  oscillator.frequency.setValueAtTime(hz, audio.currentTime);
+  oscillator.frequency.exponentialRampToValueAtTime(
+    hz * 0.16,
+    audio.currentTime + duration,
   );
-  mesh.position.copy(p);
-  mesh.lookAt(route[i + 1] || p.clone().add(vec(0, 0, -1)));
-  scene.add(mesh);
-  return mesh;
-});
+  volume.gain.setValueAtTime(0.045, audio.currentTime);
+  volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + duration);
+  oscillator.connect(volume).connect(audio.destination);
+  oscillator.start();
+  oscillator.stop(audio.currentTime + duration);
+}
+function burst(point, count) {
+  for (let i = 0; i < count; i++) {
+    const model = new T.Mesh(
+      cube,
+      pigment([0xff6230, 0xffc552, 0xfff6d2][i % 3]),
+    );
+    model.position.copy(point);
+    model.scale.setScalar(1 + random() * 3);
+    scene.add(model);
+    effects.push({
+      model,
+      life: 0.22 + random() * 0.48,
+      velocity: vec(
+        random() - 0.5,
+        random() - 0.5,
+        random() - 0.5,
+      ).multiplyScalar(110),
+    });
+  }
+}
+function aim() {
+  return mouse ? vec(mouse.x, mouse.y, 0.5) : vec(0, cockpit ? 0 : 0.2, 0.5);
+}
+function acquire() {
+  const cursor = aim();
+  let best = Infinity;
+  locked = null;
+  for (const enemy of enemies) {
+    const screen = enemy.model.position.clone().project(camera);
+    if (screen.z > 1 || screen.z < -1 || abs(screen.x) > 1 || abs(screen.y) > 1)
+      continue;
+    const miss = Math.hypot(
+      (screen.x - cursor.x) * camera.aspect,
+      screen.y - cursor.y,
+    );
+    const tolerance =
+      (mouse ? 0.14 : 0.34) +
+      types[enemy.kind].radius / position.distanceTo(enemy.model.position);
+    if (miss < tolerance && miss < best) {
+      best = miss;
+      locked = enemy;
+    }
+  }
+}
+function fire() {
+  const target = locked
+    ? locked.model.position
+    : aim()
+        .unproject(camera)
+        .sub(camera.position)
+        .normalize()
+        .multiplyScalar(900)
+        .add(position);
+  for (const side of [-1, 1]) {
+    const start = ship.localToWorld(vec(side * 6, 0, -2));
+    const beam = new T.Mesh(cube, pigment(0x7bffff));
+    beam.position.lerpVectors(start, target, 0.5);
+    beam.scale.set(0.32, 0.32, start.distanceTo(target));
+    beam.lookAt(target);
+    scene.add(beam);
+    effects.push({ model: beam, life: 0.065 });
+  }
+  soundEffect(680, 0.12);
+  if (!locked) return;
+  burst(target, 4);
+  if (--locked.hp > 0) return;
+  burst(target, 35);
+  soundEffect(155, 0.45);
+  scene.remove(locked.model);
+  enemies.splice(enemies.indexOf(locked), 1);
+  locked = null;
+  score++;
+  if (!enemies.length) {
+    for (const bolt of bolts) scene.remove(bolt.model);
+    bolts.length = 0;
+    nextWave = 1.7;
+  }
+}
+function volley(enemy) {
+  const type = types[enemy.kind];
+  const origin = enemy.model.position;
+  const lead = position.distanceTo(origin) / (175 + speed);
+  const direction = vec(0, 0, -speed * lead)
+    .applyQuaternion(ship.quaternion)
+    .add(position)
+    .sub(origin)
+    .normalize();
+  const right = vec(1, 0, 0).applyQuaternion(ship.quaternion);
+  for (let i = -enemy.kind; i <= enemy.kind; i++) {
+    const model = new T.Mesh(cube, pigment(type.color));
+    model.scale.set(1.5, 1.5, 13);
+    model.position.copy(origin);
+    const velocity = direction
+      .clone()
+      .addScaledVector(right, i * 0.135)
+      .normalize()
+      .multiplyScalar(175);
+    model.lookAt(origin.clone().add(velocity));
+    scene.add(model);
+    bolts.push({ model, velocity, life: 3, damage: type.damage });
+  }
+}
+function battle(dt) {
+  for (const enemy of enemies) {
+    const model = enemy.model;
+    model.position.lerp(
+      formation(enemy),
+      1 - Math.exp(-dt * (enemy.kind === 0 ? 3.9 : 2.6)),
+    );
+    model.lookAt(position);
+    model.rotateZ((0.32 * sin(clock * 1.6 + enemy.slot)) / (1 + enemy.kind));
+    if (mode === "fly" && (enemy.cooldown -= dt) <= 0) {
+      volley(enemy);
+      enemy.cooldown = types[enemy.kind].interval;
+    }
+  }
+  if (mode !== "fly") return;
+  damageFlash = max(0, damageFlash - dt);
+  for (const list of [effects, bolts]) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const item = list[i];
+      if (item.velocity) item.model.position.addScaledVector(item.velocity, dt);
+      if (item.damage && position.distanceTo(item.model.position) < 15) {
+        shield = max(0, shield - item.damage);
+        damageFlash = 0.32;
+        item.life = 0;
+        soundEffect(96, 0.26);
+      }
+      if ((item.life -= dt) <= 0) {
+        scene.remove(item.model);
+        list.splice(i, 1);
+      }
+    }
+  }
+  if (!shield) {
+    stop("end", "기체 파괴 · 적기 " + score + "대 격추");
+    return;
+  }
+  if (nextWave > 0 && (nextWave -= dt) <= 0) {
+    if (wave === waves.length - 1) {
+      stop("end", "태양계 방어 성공 · 적기 " + score + "대 격추");
+      return;
+    }
+    wave++;
+    shield = min(100, shield + 30);
+    deployFleet();
+  }
+  acquire();
+  fireDelay -= dt;
+  if ((shotQueued || firing || keys.has("KeyF") || touch.size) && fireDelay <= 0) {
+    shotQueued = false;
+    fireDelay = 0.14;
+    fire();
+  }
+}
+function combatHUD(c, w, h) {
+  if (damageFlash > 0) {
+    c.fillStyle = "rgba(255,35,55," + damageFlash * 0.62 + ")";
+    c.fillRect(0, 0, w, h);
+  }
+  c.fillStyle = "#10162edb";
+  c.fillRect(12, 14, 292, 37);
+  c.fillStyle = "#fffbeb";
+  c.fillText(
+    "WAVE " + (wave + 1) + "/3   격추 " + score + "   보호막 " + shield + "%",
+    23,
+    35,
+  );
+  c.fillStyle = shield > 30 ? "#68e2ff" : "#ff5844";
+  c.fillRect(12, 48, 2.92 * shield, 3);
+  if (mode !== "fly") return;
+  c.save();
+  c.textAlign = "center";
+  c.shadowColor = "#090718";
+  c.shadowBlur = 4;
+  if (nextWave > 0)
+    c.fillText(
+      wave === 2 ? "함대 격멸" : "다음 적 함대 접근 중",
+      w / 2,
+      h * 0.24,
+    );
+  for (const enemy of enemies) {
+    const p = enemy.model.position.clone().project(camera);
+    const x = clamp(((p.x + 1) * w) / 2, 38, w - 38),
+      y = clamp(((1 - p.y) * h) / 2, 85, h * 0.84);
+    const type = types[enemy.kind];
+    const size = clamp(
+      (type.radius * h) / position.distanceTo(enemy.model.position),
+      17,
+      86,
+    );
+    c.strokeStyle = c.fillStyle = enemy === locked ? "#69ffff" : "#ff8576";
+    c.lineWidth = 2;
+    for (const sign of [-1, 1]) {
+      c.beginPath();
+      c.moveTo(x + sign * (size - 6), y - 9);
+      c.lineTo(x + sign * size, y - 9);
+      c.lineTo(x + sign * size, y + 9);
+      c.lineTo(x + sign * (size - 6), y + 9);
+      c.stroke();
+    }
+    const top = y - size * 0.7 - 12;
+    c.fillText(type.name, x, top);
+    c.fillRect(x - 19, top + 5, (38 * enemy.hp) / type.health, 3);
+  }
+  const cursor = aim();
+  c.strokeStyle = locked ? "#6fffff" : "white";
+  c.lineWidth = 1.5;
+  c.beginPath();
+  c.arc(((cursor.x + 1) * w) / 2, ((1 - cursor.y) * h) / 2, 11, 0, tau);
+  c.stroke();
+  c.restore();
+}
 let mode = "ready",
   cockpit = false,
   score = 0,
@@ -425,6 +755,7 @@ function start() {
     score = heading = pitch = bank = roll = boost = follow = tilt = 0;
     speed = 112;
     position.set(0, 147, 820);
+    clearBattle();
     trails.forEach((t) => (t.history.length = 0));
   }
   mode = "fly";
@@ -433,6 +764,8 @@ function start() {
 }
 function stop(state, text) {
   mouse = null;
+  firing = false;
+  shotQueued = false;
   mode = state;
   keys.clear();
   touch.clear();
@@ -455,6 +788,7 @@ $("view").onclick = toggle;
 onkeydown = (e) => {
   if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
   if (e.repeat) return;
+  if (e.code === "KeyF" && mode === "fly") shotQueued = true;
   if (/^(Arrow|Key[WASD])/.test(e.code)) mouse = null;
   keys.add(e.code);
   if (e.code === "KeyP") pause();
@@ -480,13 +814,23 @@ world.onpointerleave = () => {
   mouse = null;
 };
 world.onpointerdown = (e) => {
-  if (e.pointerType === "mouse") return;
+  if (mode !== "fly") return;
   world.setPointerCapture(e.pointerId);
+  if (e.pointerType === "mouse") {
+    if (e.button === 0) {
+      world.onpointermove(e);
+      firing = true;
+      shotQueued = true;
+    }
+    return;
+  }
   touch.set(e.pointerId, { x: e.clientX, y: e.clientY, dx: 0, dy: 0 });
 };
 world.onpointermove = (e) => {
   if (e.pointerType === "mouse" && mode === "fly") {
     mouse = {
+      x: (2 * e.clientX) / innerWidth - 1,
+      y: 1 - (2 * e.clientY) / innerHeight,
       dx: axis((2 * e.clientX) / innerWidth - 1),
       dy: axis(1 - (2 * e.clientY) / innerHeight),
     };
@@ -498,7 +842,13 @@ world.onpointermove = (e) => {
     p.dy = clamp((p.y - e.clientY) / 75, -1, 1);
   }
 };
-world.onpointercancel = world.onpointerup = (e) => touch.delete(e.pointerId);
+world.onpointercancel =
+  world.onpointerup =
+  world.onlostpointercapture =
+    (e) => {
+      if (e.pointerType === "mouse") firing = false;
+      touch.delete(e.pointerId);
+    };
 const down = (...codes) => Number(codes.some((code) => keys.has(code)));
 function fly(dt) {
   const drag = touch.values().next().value ?? mouse;
@@ -519,19 +869,6 @@ function fly(dt) {
   position.x -= sin(heading) * cos(pitch) * distance;
   position.z -= cos(heading) * cos(pitch) * distance;
   position.y += sin(pitch) * distance;
-
-  if (
-    position.distanceTo(route[score]) < 44 &&
-    abs(
-      position
-        .clone()
-        .sub(route[score])
-        .dot(rings[score].getWorldDirection(vec())),
-    ) < 5
-  ) {
-    score++;
-    if (score === 8) stop("end", "임무 완료 · 신호 링 8개 통과");
-  }
 }
 function instruments() {
   const w = innerWidth,
@@ -540,44 +877,7 @@ function instruments() {
   c.clearRect(0, 0, w, h);
   c.font = "bold 13px monospace";
   c.textAlign = "left";
-  c.fillStyle = "#12192bbb";
-  c.fillRect(12, 16, 300, 32);
-  c.fillStyle = "#fff7dc";
-  c.fillText(
-    "◇ " +
-      score +
-      "/8  " +
-      (planetNames[score] ?? "완료") +
-      "  " +
-      Math.round(speed * 3.6) +
-      " KM/H   ALT " +
-      Math.round(position.y) +
-      " M",
-    24,
-    37,
-  );
-  if (mode === "fly") {
-    const target = route[score].clone().project(camera);
-    const behind = target.z > 1;
-    const x = behind
-      ? target.x > 0
-        ? 51
-        : w - 51
-      : clamp(((target.x + 1) * w) / 2, 51, w - 51);
-    const y = behind ? h / 2 : clamp(((1 - target.y) * h) / 2, 75, h * 0.75);
-    c.fillStyle = "#ffdc76";
-    c.textAlign = "center";
-    c.shadowColor = "#151222";
-    c.shadowBlur = 4;
-    c.fillText(
-      (behind ? (x < w / 2 ? "↶ " : "↷ ") : "◇ ") +
-        Math.round(position.distanceTo(route[score])) +
-        " m",
-      x,
-      y - 17,
-    );
-    c.shadowBlur = 0;
-  }
+  combatHUD(c, w, h);
   if (!cockpit) return;
   c.save();
   c.translate(w / 2, h / 2);
@@ -628,15 +928,11 @@ function instruments() {
     c.clip();
     c.rotate(heading);
     c.scale(r / 950, r / 950);
-    c.strokeStyle = "#e29843";
-    c.lineWidth = 14;
-    c.beginPath();
-    route.forEach((p) => c.lineTo(p.x - position.x, p.z - position.z));
-    c.stroke();
-    route.forEach((p, i) => {
-      c.fillStyle = i === score ? "#fff9b1" : "#be773d";
-      c.fillRect(p.x - position.x - 37, p.z - position.z - 37, 74, 74);
-    });
+    for (const enemy of enemies) {
+      const p = enemy.model.position;
+      c.fillStyle = enemy === locked ? "#72fbff" : "#ff7159";
+      c.fillRect(p.x - position.x - 24, p.z - position.z - 24, 48, 48);
+    }
     c.rotate(-heading);
     c.fillStyle = "#83f6df";
     c.beginPath();
@@ -654,7 +950,7 @@ function instruments() {
     c.fillStyle = "#f9dea3";
     c.fillText("RANGE", 0, -r * 0.52);
     c.fillText(
-      Math.round(route[score]?.distanceTo(position) ?? 0) + " M",
+      Math.round(locked?.model.position.distanceTo(position) ?? 0) + " M",
       0,
       -r * 0.18,
     );
@@ -745,8 +1041,10 @@ function frame(now) {
   sky.position.copy(camera.position);
   updateWorlds();
   updateDust();
-  rings.forEach((ring, i) => (ring.visible = i >= score && i <= score + 1));
+  camera.updateMatrixWorld();
+  if (mode === "ready" || mode === "fly") battle(dt);
   renderer.render(scene, camera);
   instruments();
 }
+deployFleet();
 requestAnimationFrame(frame);
