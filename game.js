@@ -2,7 +2,7 @@ const T = THREE,
   $ = (id) => document.getElementById(id);
 const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(62, 1, 0.2, 6400);
-const renderer = new T.WebGLRenderer({ canvas: $("world"), antialias: false });
+const renderer = new T.WebGLRenderer({ canvas: $("world"), antialias: true });
 const ctx = $("hud").getContext("2d");
 const { sin, cos, PI, abs, max, min } = Math,
   tau = PI * 2;
@@ -15,12 +15,18 @@ function random() {
   return seed / 2147483647;
 }
 function resize() {
-  const scale = min(0.8, 1050 / innerWidth, 700 / innerHeight);
+  const scale = min(
+    window.devicePixelRatio || 1,
+    2,
+    Math.sqrt(3200000 / (innerWidth * innerHeight)),
+  );
   renderer.setSize(innerWidth * scale, innerHeight * scale, false);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  ctx.canvas.width = innerWidth;
-  ctx.canvas.height = innerHeight;
+  const density = min(window.devicePixelRatio || 1, 2);
+  ctx.canvas.width = innerWidth * density;
+  ctx.canvas.height = innerHeight * density;
+  ctx.setTransform(density, 0, 0, density, 0, 0);
 }
 onresize = resize;
 resize();
@@ -29,6 +35,8 @@ scene.add(new T.HemisphereLight(0xddeaff, 0x9786e8, 1.65));
 const sun = new T.DirectionalLight(0xffe2ae, 2.15);
 sun.position.set(-600, 390, -900);
 scene.add(sun);
+const solarCenter = vec(-4450, 1750, -9800);
+const sunAxis = solarCenter.clone().normalize();
 const time = { value: 0 };
 const sky = new T.Mesh(
   new T.SphereGeometry(4700, 40, 24),
@@ -37,13 +45,16 @@ const sky = new T.Mesh(
     depthWrite: false,
     uniforms: {
       time,
+      galaxy: { value: new T.TextureLoader().load("textures/milky_way.jpg") },
+      sunAxis: { value: sunAxis },
       solar: { value: new T.TextureLoader().load("textures/sun.jpg") },
     },
     vertexShader: `varying vec3 ray;
 void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader: `varying vec3 ray;
 uniform float time;
-uniform sampler2D solar;
+uniform sampler2D solar, galaxy;
+uniform vec3 sunAxis;
 float hash(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*45758.23);}
 float noise(vec2 p){
  vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
@@ -52,30 +63,27 @@ float noise(vec2 p){
 void main(){
  vec3 d=normalize(ray);
 
- vec2 uv=vec2(atan(d.x,-d.z),asin(d.y));
- float clouds=0.;
- vec2 p=d.xy*3.7+d.z*1.3;
- for(int i=0;i<6;i++){
-   clouds+=(noise(p)-.5)*exp2(-float(i)*.73);
+ vec3 g=normalize(vec3(d.x+.4*d.y,d.y-.4*d.x,d.z));
+ vec2 uv=vec2(atan(g.x,-g.z)/6.283+.5,asin(g.y)/3.142+.5);
+ vec3 stars=texture2D(galaxy,uv).rgb;
+ vec2 p=g.xy*3.8+g.z*1.2;
+ float vapor=0.;
+ for(int i=0;i<5;i++){
+   vapor+=(noise(p)-.5)*exp2(-float(i)*.85);
    p=mat2(1.8,1.1,-1.1,1.8)*p+4.;
  }
- float band=exp(-4.*abs(d.y-.39*d.x+.17+clouds*.36));
- vec3 col=vec3(.012,.019,.065)+mix(vec3(.07,.32,.59),vec3(.55,.13,.49),smoothstep(-.6,.6,d.x))*band*max(.04,.62+clouds);
- for(int i=0;i<3;i++){
-   vec2 cell=uv*(95.+float(i)*123.);
-   float seed=hash(floor(cell));
-   float star=length(fract(cell)-.5);
-   if(seed>.961)col+=vec3(.85,.91,1.)*(1.-smoothstep(.015,.17,star))*(.8+.2*sin(time*2.+seed*712.));
- }
-
- vec3 axis=normalize(vec3(-.26,.225,-1.));
+ float veil=exp(-5.*abs(g.y+.16+vapor*.32));
+ vec3 col=vec3(.009,.022,.062)+stars*vec3(.68,.82,1.09);
+ col+=mix(vec3(.58,.22,.15),vec3(.035,.19,.46),smoothstep(-.9,.22,d.x))*veil*max(.02,.45+vapor);
+ vec3 axis=sunAxis;
  float radius=distance(d,axis);
  float plume=noise(d.xy*38.+time*.06)+.35*noise(d.xy*92.-time*.04);
- float corona=exp(-max(radius-.089,0.)*(12.+9.*plume));
+ float corona=exp(-max(radius-.061,0.)*(12.+9.*plume));
  col+=vec3(1.,.45,.13)*(corona*(.46+plume)+.22*exp(-2.2*radius));
  col+=vec3(.9,.49,.25)*exp(-abs(d.y-axis.y)*125.-radius*3.);
- if(radius<.09){
-   vec2 coord=(d.xy-axis.xy)/.09;
+ if(radius<.062){
+   vec3 side=normalize(cross(axis,vec3(0.,1.,0.)));
+   vec2 coord=vec2(dot(d,side),dot(d,cross(side,axis)))/.062;
    vec3 n=normalize(vec3(coord,sqrt(max(0.,1.-dot(coord,coord)))));
    vec2 uvSun=vec2(.5+atan(n.x,n.z)/6.283+time*.002,.5+asin(n.y)/3.142);
    col=vec3(1.,.56,.15)+texture2D(solar,uvSun).rgb*vec3(.42,.75,.82)+.26*n.z;
@@ -86,14 +94,12 @@ void main(){
 );
 sky.renderOrder = -2;
 scene.add(sky);
-// A compressed fly-by route. Keep each world outside the playable corridor
-// even when the pilot leaves the route and approaches its centre.
 const loader = new T.TextureLoader();
 const texture = (name) => loader.load("textures/" + name + ".jpg");
 const clouds = texture("earth_clouds");
 const sphere = new T.SphereGeometry(1, 96, 64);
 const worlds = [];
-function planet(name, x, y, z, radius, tint, tilt, phase) {
+function planet(label, name, x, y, z, radius, tint, tilt, phase) {
   const group = new T.Group();
   group.rotation.z = tilt;
   const material = new T.ShaderMaterial({
@@ -140,8 +146,8 @@ function planet(name, x, y, z, radius, tint, tilt, phase) {
      base=mix(base,vec3(.98,.98,1.),smoothstep(.05,.92,vapor));
    }
    float sunlit=smoothstep(-.15,.38,daylight);
-   vec3 color=base*(.09+sunlit*(.68+.55*max(daylight,0.)))+vec3(.012,.018,.06);
-   color+=glow*(.7*pow(rim,3.)+pow(rim,10.))*(.16+sunlit);
+   vec3 color=base*(.065+sunlit*(.58+.51*max(daylight,0.)))+vec3(.012,.018,.06);
+   color+=glow*(.44*pow(rim,3.)+pow(rim,10.))*(.16+sunlit);
    gl_FragColor=vec4(color,1.);
  }`,
   });
@@ -192,28 +198,48 @@ function planet(name, x, y, z, radius, tint, tilt, phase) {
     group.add(rings);
   }
   scene.add(group);
-  worlds.push({ group, center: vec(x, y, z), radius });
+  worlds.push({
+    label,
+    group,
+    center: vec(x, y, z),
+    radius,
+    color: "#" + tint.toString(16).padStart(6, "0"),
+  });
 }
-planet("mercury", -326, 184, 218, 55, 0xada6af, 0.03, 0.1);
-planet("venus_atmosphere", 655, -90, -160, 139, 0xffb052, 0.1, 0.55);
-planet("earth_daymap", 585, 332, -680, 222, 0x4bbfff, -0.35, 0.18);
-planet("moon", 308, 499, -770, 67, 0x9487a4, 0.2, 0.37);
-planet("mars", -748, 313, -1060, 123, 0xff7550, -0.4, 0.54);
-planet("jupiter", -980, -375, -1630, 420, 0xffc085, 0.12, 0.5);
-planet("saturn", 1020, -498, -2100, 306, 0xffda98, 0.44, 0.42);
-planet("uranus", -442, 364, -2590, 177, 0x8effff, 1.42, 0.16);
-planet("neptune", 746, 172, -3320, 222, 0x487eff, 0.32, 0.33);
+planet("수성", "mercury", -2650, -60, -12800, 165, 0xada6af, 0.03, 0.1);
+planet(
+  "금성",
+  "venus_atmosphere",
+  -10600,
+  250,
+  -4060,
+  385,
+  0xffb052,
+  0.1,
+  0.55,
+);
+planet("지구", "earth_daymap", 2450, -2820, -2350, 2320, 0x4bbfff, -0.35, 0.18);
+planet("달", "moon", 3420, 930, -4650, 236, 0x9487a4, 0.2, 0.37);
+planet("화성", "mars", -12500, 1250, 3700, 550, 0xff7550, -0.4, 0.54);
+planet("목성", "jupiter", 12400, -1150, 2750, 1970, 0xffc085, 0.12, 0.5);
+planet("토성", "saturn", -16800, 680, 10600, 1750, 0xffda98, 0.44, 0.42);
+planet("천왕성", "uranus", 18600, 1400, -11000, 890, 0x8effff, 1.42, 0.16);
+planet("해왕성", "neptune", -31300, 690, -15600, 975, 0x487eff, 0.32, 0.33);
 
 const rocks = new T.InstancedMesh(
   new T.IcosahedronGeometry(1, 0),
   new T.MeshLambertMaterial({ flatShading: true, color: 0x95899a, fog: false }),
-  1250,
+  480,
 );
 const stone = new T.Object3D();
 for (let i = 0; i < rocks.count; i++) {
-  const x = random() * 4500 - 2250;
-  stone.position.set(x, 394 + 0.32 * x + random() * 180, -980 + random() * 450);
-  const r = 2 + random() ** 6 * 18;
+  const x = random() * 6000 - 4900;
+  stone.position.set(
+    x,
+    -540 + 0.25 * x + random() * 460,
+    -2400 + random() * 2000,
+  );
+  const r = 3 + random() ** 9 * 46;
   stone.scale.set(r, r * (0.5 + random()), r * 0.74);
   stone.rotation.set(random() * tau, random() * tau, random() * tau);
   stone.updateMatrix();
@@ -221,11 +247,13 @@ for (let i = 0; i < rocks.count; i++) {
 }
 scene.add(rocks);
 function updateWorlds() {
+  sunAxis.subVectors(solarCenter, camera.position).normalize();
+  sun.position.copy(sunAxis);
   for (const { group, center, radius } of worlds) {
     const offset = group.position.subVectors(center, camera.position);
     const distance = offset.length();
     // Preserve angular diameter at long range, within the camera far plane.
-    const depth = clamp(distance, radius * 2.6, 3600);
+    const depth = clamp(distance, radius * 1.16, 3650);
     offset.setLength(depth).add(camera.position);
     group.scale.setScalar(radius * min(1, depth / max(distance, 1)));
   }
@@ -456,10 +484,12 @@ function formation(enemy) {
   const { slot, kind } = enemy;
   const phase = clock * (kind === 0 ? 1.15 : 0.54) + slot * 2;
   const depth = (kind === 2 ? 385 : 235) + abs(slot) * 42 + sin(phase) * 32;
-  const spread = min(0.25, camera.aspect * 0.18);
+  const spread = min(0.42, camera.aspect * 0.28);
   const lateral =
-    depth * (slot * spread * cos(clock * 0.4) + sin(phase) * spread * 0.53);
-  const vertical = depth * (0.085 + 0.094 * cos(phase * 1.35));
+    depth *
+    (slot * spread * (mode === "ready" ? 1 : cos(clock * 0.4)) +
+      sin(phase) * spread * 0.53);
+  const vertical = depth * (0.055 + 0.105 * cos(phase * 1.35));
   return vec(lateral, vertical, -depth).applyEuler(ship.rotation).add(position);
 }
 function deployFleet() {
@@ -654,7 +684,10 @@ function battle(dt) {
   }
   acquire();
   fireDelay -= dt;
-  if ((shotQueued || firing || keys.has("KeyF") || touch.size) && fireDelay <= 0) {
+  if (
+    (shotQueued || firing || keys.has("KeyF") || touch.size) &&
+    fireDelay <= 0
+  ) {
     shotQueued = false;
     fireDelay = 0.14;
     fire();
@@ -788,6 +821,11 @@ $("view").onclick = toggle;
 onkeydown = (e) => {
   if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
   if (e.repeat) return;
+  if (e.code === "KeyM" || (mapOpen && e.code === "Escape")) {
+    toggleMap();
+    return;
+  }
+  if (mapOpen) return;
   if (e.code === "KeyF" && mode === "fly") shotQueued = true;
   if (/^(Arrow|Key[WASD])/.test(e.code)) mouse = null;
   keys.add(e.code);
@@ -802,7 +840,7 @@ onkeyup = (e) => keys.delete(e.code);
 onblur = () => {
   keys.clear();
   touch.clear();
-  if (mode === "fly") pause();
+  if (mode === "fly" && !mapOpen) pause();
 };
 let mouse = null;
 function axis(value) {
@@ -814,6 +852,7 @@ world.onpointerleave = () => {
   mouse = null;
 };
 world.onpointerdown = (e) => {
+  if (mapOpen) return;
   if (mode !== "fly") return;
   world.setPointerCapture(e.pointerId);
   if (e.pointerType === "mouse") {
@@ -827,6 +866,7 @@ world.onpointerdown = (e) => {
   touch.set(e.pointerId, { x: e.clientX, y: e.clientY, dx: 0, dy: 0 });
 };
 world.onpointermove = (e) => {
+  if (mapOpen) return;
   if (e.pointerType === "mouse" && mode === "fly") {
     mouse = {
       x: (2 * e.clientX) / innerWidth - 1,
@@ -870,6 +910,152 @@ function fly(dt) {
   position.z -= cos(heading) * cos(pitch) * distance;
   position.y += sin(pitch) * distance;
 }
+let mapOpen = false;
+function toggleMap() {
+  mapOpen = !mapOpen;
+  keys.clear();
+  touch.clear();
+  mouse = null;
+  firing = shotQueued = false;
+  $("map").textContent = mapOpen ? "지도 닫기" : "지도 M";
+  $("menu").hidden = mapOpen || mode === "fly";
+  $("view").hidden = mapOpen;
+  $("pause").hidden = mapOpen || mode !== "fly";
+}
+$("map").onclick = toggleMap;
+function marker(c, x, y, angle) {
+  c.save();
+  c.translate(x, y);
+  c.rotate(angle);
+  c.fillStyle = "#65ffec";
+  c.beginPath();
+  c.moveTo(0, -9);
+  c.lineTo(7, 7);
+  c.lineTo(0, 4);
+  c.lineTo(-7, 7);
+  c.fill();
+  c.restore();
+}
+function radar(c, w, h) {
+  const r = min(86, w * 0.13, h * 0.16);
+  c.save();
+  c.translate(w - r - 20, h - r - 52);
+  c.fillStyle = "rgba(3,12,27,.78)";
+  c.strokeStyle = "#94cfff88";
+  c.lineWidth = 1;
+  c.beginPath();
+  c.arc(0, 0, r, 0, tau);
+  c.fill();
+  c.stroke();
+  c.clip();
+  c.fillStyle = "#65eaff21";
+  c.beginPath();
+  c.moveTo(0, 0);
+  c.arc(0, 0, r, -PI * 0.72, -PI * 0.28);
+  c.fill();
+  c.strokeStyle = "#85bbde44";
+  c.beginPath();
+  c.arc(0, 0, r * 0.5, 0, tau);
+  c.moveTo(-r, 0);
+  c.lineTo(r, 0);
+  c.moveTo(0, -r);
+  c.lineTo(0, r);
+  c.stroke();
+  marker(c, 0, 0, 0);
+  c.rotate(heading);
+  for (const enemy of enemies) {
+    const p = enemy.model.position;
+    c.fillStyle = enemy === locked ? "#fff48e" : "#ff665d";
+    c.beginPath();
+    c.arc(
+      ((p.x - position.x) * r) / 540,
+      ((p.z - position.z) * r) / 540,
+      3 + enemy.kind,
+      0,
+      tau,
+    );
+    c.fill();
+  }
+  c.restore();
+}
+function drawMap(c, w, h) {
+  c.save();
+  c.fillStyle = "rgba(3,9,23,.94)";
+  c.fillRect(0, 0, w, h);
+  const cx = w / 2,
+    cy = h * 0.53;
+  const span = max(
+    30000,
+    abs(position.x - solarCenter.x) * 1.2,
+    abs(position.z - solarCenter.z) * 1.2,
+  );
+  const mapRadius = min(w * 0.43, h * 0.39);
+  // Compress outer distances to leave room for the inner planets.
+  function project(center) {
+    const dx = center.x - solarCenter.x,
+      dz = center.z - solarCenter.z;
+    const scale = mapRadius / Math.sqrt(span * max(1, Math.hypot(dx, dz)));
+    return [dx * scale, dz * scale];
+  }
+  c.translate(cx, cy);
+  c.lineWidth = 1;
+  c.strokeStyle = "#85bafa12";
+  for (let i = -12; i <= 12; i++) {
+    c.beginPath();
+    c.moveTo(-w, i * 48);
+    c.lineTo(w, i * 48);
+    c.moveTo(i * 48, -h);
+    c.lineTo(i * 48, h);
+    c.stroke();
+  }
+  const bodies = [
+    { label: "태양", center: solarCenter, color: "#ffb74e", radius: 2100 },
+    ...worlds,
+  ];
+  c.font = "bold 13px system-ui";
+  c.textAlign = "center";
+  for (const body of bodies) {
+    const [x, z] = project(body.center);
+    if (body.label === "달") continue;
+    c.strokeStyle = "#96cfff22";
+    c.beginPath();
+    c.arc(0, 0, Math.hypot(x, z), 0, tau);
+    c.stroke();
+  }
+  for (const body of bodies) {
+    const [x, z] = project(body.center);
+    const radius =
+      body.label === "태양" ? 10 : clamp(body.radius * 0.004, 3, 8);
+    c.fillStyle = body.color;
+    c.shadowColor = body.color;
+    c.shadowBlur = 11;
+    c.beginPath();
+    c.arc(x, z, radius, 0, tau);
+    c.fill();
+    c.shadowBlur = 0;
+    c.fillStyle = "#e1ecff";
+    const above = ["달", "수성", "화성", "금성", "해왕성", "천왕성"].includes(
+      body.label,
+    );
+    const side = body.label === "지구" ? 1 : body.label === "금성" ? -1 : 0;
+    c.fillText(
+      body.label,
+      x + side * 16,
+      z + (above ? -radius - 6 : radius + 15),
+    );
+  }
+  const [x, z] = project(position);
+  marker(c, x, z, -heading);
+  c.fillStyle = "#65ffec";
+  c.fillText("내 기체", x - 15, z + 24);
+  c.restore();
+  c.fillStyle = "#d4ebff";
+  c.font = "bold 16px system-ui";
+  c.fillText("태양계 지도", 20, 35);
+  c.font = "13px system-ui";
+  c.fillText("거리 축약 표시  ·  지도 열림 중 비행 정지", 20, h - 56);
+}
+
 function instruments() {
   const w = innerWidth,
     h = innerHeight,
@@ -877,7 +1063,10 @@ function instruments() {
   c.clearRect(0, 0, w, h);
   c.font = "bold 13px monospace";
   c.textAlign = "left";
+  if (mapOpen) return drawMap(c, w, h);
   combatHUD(c, w, h);
+  if (mode === "fly" && (!cockpit || w <= 14 * min(w * 0.075, h * 0.083)))
+    radar(c, w, h);
   if (!cockpit) return;
   c.save();
   c.translate(w / 2, h / 2);
@@ -996,6 +1185,10 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = min(0.06, (now - last) / 1000);
   last = now;
+  if (mapOpen) {
+    instruments();
+    return;
+  }
   if (mode !== "pause" && mode !== "end") {
     clock += dt;
     time.value = clock;
@@ -1026,13 +1219,13 @@ function frame(now) {
   });
   if (mode === "fly") updateTrails();
   for (const trail of trails) trail.ribbon.visible = mode !== "ready";
-  camera.fov = (innerWidth < 650 ? 79 : 60) + boost * 14;
+  camera.fov = (innerWidth < 650 ? 84 : 72) + boost * 14;
   camera.updateProjectionMatrix();
   if (cockpit) {
     camera.position.copy(position);
     camera.rotation.copy(ship.rotation);
   } else {
-    const distance = innerWidth < 650 ? 39 : 28;
+    const distance = innerWidth < 650 ? 38 : 33;
     camera.rotation.set(tilt - 0.16, follow, bank * 0.29, "YXZ");
     camera.position
       .copy(position)

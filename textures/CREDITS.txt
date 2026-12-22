@@ -1,5 +1,5 @@
-Planet, cloud, Moon and Sun maps by Solar System Scope
+Planet, cloud, Moon, Milky Way and Sun maps by Solar System Scope
 https://www.solarsystemscope.com/textures/
 Creative Commons Attribution 4.0 International
 https://creativecommons.org/licenses/by/4.0/
-The original 2K maps are renamed and rendered with custom lighting and atmosphere effects.
+The original 2K and 8K maps are renamed and rendered with custom lighting and atmosphere effects.

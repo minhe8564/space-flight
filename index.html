@@ -22,7 +22,7 @@
       inset: 0;
       width: 100%;
       height: 100%;
-      image-rendering: pixelated;
+      image-rendering: auto;
       touch-action: none;
     }
     #world {
@@ -98,7 +98,8 @@
         display: block;
       }
       nav {
-        top: 52px;
+        top: 54px;
+        gap: 4px;
       }
       button {
         font-size: 12px;
@@ -113,6 +114,7 @@
   <canvas id="world"></canvas
   ><canvas id="hud"></canvas>
   <nav>
+    <button id="map">지도 M</button>
     <button id="view">조종석</button><button id="sound">음향 OFF</button
     ><button id="pause" hidden>일시정지</button>
   </nav>
