@@ -393,7 +393,6 @@ function updateTrails() {
 }
 const types = [
   {
-    name: "요격기",
     health: 3,
     radius: 12,
     color: 0xff374b,
@@ -401,7 +400,6 @@ const types = [
     damage: 7,
   },
   {
-    name: "폭격기",
     health: 6,
     radius: 18,
     color: 0xff9226,
@@ -409,7 +407,6 @@ const types = [
     damage: 11,
   },
   {
-    name: "순양함",
     health: 16,
     radius: 32,
     color: 0xde69ff,
@@ -719,30 +716,6 @@ function combatHUD(c, w, h) {
       w / 2,
       h * 0.24,
     );
-  for (const enemy of enemies) {
-    const p = enemy.model.position.clone().project(camera);
-    const x = clamp(((p.x + 1) * w) / 2, 38, w - 38),
-      y = clamp(((1 - p.y) * h) / 2, 85, h * 0.84);
-    const type = types[enemy.kind];
-    const size = clamp(
-      (type.radius * h) / position.distanceTo(enemy.model.position),
-      17,
-      86,
-    );
-    c.strokeStyle = c.fillStyle = enemy === locked ? "#69ffff" : "#ff8576";
-    c.lineWidth = 2;
-    for (const sign of [-1, 1]) {
-      c.beginPath();
-      c.moveTo(x + sign * (size - 6), y - 9);
-      c.lineTo(x + sign * size, y - 9);
-      c.lineTo(x + sign * size, y + 9);
-      c.lineTo(x + sign * (size - 6), y + 9);
-      c.stroke();
-    }
-    const top = y - size * 0.7 - 12;
-    c.fillText(type.name, x, top);
-    c.fillRect(x - 19, top + 5, (38 * enemy.hp) / type.health, 3);
-  }
   const cursor = aim();
   c.strokeStyle = locked ? "#6fffff" : "white";
   c.lineWidth = 1.5;
