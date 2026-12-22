@@ -31,25 +31,19 @@ function resize() {
 onresize = resize;
 resize();
 scene.fog = new T.Fog(0x080e26, 500, 2300);
-scene.add(new T.HemisphereLight(0xddeaff, 0x9786e8, 1.65));
-const sun = new T.DirectionalLight(0xffe2ae, 2.15);
+scene.add(new T.HemisphereLight(0xc2d9ff, 0x504188, 1.36));
+const sun = new T.DirectionalLight(0xbfe0ff, 2.3);
 sun.position.set(-600, 390, -900);
 scene.add(sun);
-const solarCenter = vec(-5700, 1240, -9800);
+const solarCenter = vec(-4450, 1750, -9800);
 const sunAxis = solarCenter.clone().normalize();
 const time = { value: 0 };
-const atmosphere = { value: 1 };
-const haze = new T.Color(0xffb098);
-const dusk = new T.TextureLoader().load("textures/dusk.png");
 const sky = new T.Mesh(
   new T.SphereGeometry(4700, 40, 24),
   new T.ShaderMaterial({
     side: T.DoubleSide,
     depthWrite: false,
     uniforms: {
-      time,
-      atmosphere,
-      dusk: { value: dusk },
       galaxy: { value: new T.TextureLoader().load("textures/milky_way.jpg") },
       sunAxis: { value: sunAxis },
       solar: { value: new T.TextureLoader().load("textures/sun.jpg") },
@@ -57,48 +51,31 @@ const sky = new T.Mesh(
     vertexShader: `varying vec3 ray;
 void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader: `varying vec3 ray;
-uniform float time;
-uniform sampler2D solar, galaxy, dusk;
-uniform float atmosphere;
+uniform sampler2D solar, galaxy;
 uniform vec3 sunAxis;
 float hash(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*45758.23);}
-float noise(vec2 p){
- vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
- return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
-}
 void main(){
  vec3 d=normalize(ray);
 
  vec3 g=normalize(vec3(d.x+.4*d.y,d.y-.4*d.x,d.z));
  vec2 uv=vec2(atan(g.x,-g.z)/6.283+.5,asin(g.y)/3.142+.5);
  vec3 stars=texture2D(galaxy,uv).rgb;
- vec2 p=g.xy*3.8+g.z*1.2;
- float vapor=0.;
- for(int i=0;i<5;i++){
-   vapor+=(noise(p)-.5)*exp2(-float(i)*.85);
-   p=mat2(1.8,1.1,-1.1,1.8)*p+4.;
+ // Retain fine stars while suppressing the diffuse sky glow.
+ vec3 col=vec3(.002,.004,.012)+pow(stars,vec3(1.34))*vec3(.55,.72,1.06);
+ for(int i=0;i<2;i++){
+   vec2 p=uv*vec2(1170.,585.)*(1.+float(i)*.76);
+   float id=hash(floor(p));
+   if(id>.976){
+     float dist=length(fract(p)-.5);
+     col+=vec3(.72,.84,1.)*smoothstep(.976,1.,id)*(1.-smoothstep(.015,.25,dist));
+   }
  }
- float veil=exp(-5.*abs(g.y+.16+vapor*.32));
- vec3 col=vec3(.009,.022,.062)+stars*vec3(.68,.82,1.09);
- col+=mix(vec3(.58,.22,.15),vec3(.035,.19,.46),smoothstep(-.9,.22,d.x))*veil*max(.02,.45+vapor);
- // Fold the panorama at the side horizons, keeping the zenith continuous.
- float longitude=atan(d.x,-d.z);
- vec2 pano=vec2(.5+asin(clamp(sin(longitude),-1.,1.))*.315,.379+asin(d.y)*.61);
- vec3 skyColor=texture2D(dusk,clamp(pano,.001,.999)).rgb;
- float horizon=1.-smoothstep(.42,1.,abs(d.y));
- col=mix(col,skyColor,atmosphere*horizon);
- vec3 axis=sunAxis;
- float radius=distance(d,axis);
- float plume=noise(d.xy*38.+time*.06)+.35*noise(d.xy*92.-time*.04);
- float corona=exp(-max(radius-.061,0.)*(12.+9.*plume));
- col+=vec3(1.,.45,.13)*(corona*(.46+plume)+.22*exp(-2.2*radius));
- col+=vec3(.9,.49,.25)*exp(-abs(d.y-axis.y)*125.-radius*3.);
- if(radius<.062){
-   vec3 side=normalize(cross(axis,vec3(0.,1.,0.)));
-   vec2 coord=vec2(dot(d,side),dot(d,cross(side,axis)))/.062;
-   vec3 n=normalize(vec3(coord,sqrt(max(0.,1.-dot(coord,coord)))));
-   vec2 uvSun=vec2(.5+atan(n.x,n.z)/6.283+time*.002,.5+asin(n.y)/3.142);
-   col=mix(vec3(1.,.56,.15)+texture2D(solar,uvSun).rgb*vec3(.42,.75,.82)+.26*n.z,vec3(1.,.99,.84),atmosphere);
+ float radius=distance(d,sunAxis);
+ col+=vec3(.24,.54,1.)*(.23*exp(-90.*radius)+.75*exp(-380.*radius));
+ if(radius<.0035){
+   vec3 side=normalize(cross(sunAxis,vec3(0.,1.,0.)));
+   vec2 disk=vec2(dot(d,side),dot(d,cross(side,sunAxis)))/.007+.5;
+   col=vec3(.77,.9,1.)*(.83+.17*texture2D(solar,disk).r);
  }
  gl_FragColor=vec4(col,1.);
 }`,
@@ -108,6 +85,7 @@ sky.renderOrder = -2;
 scene.add(sky);
 const loader = new T.TextureLoader();
 const texture = (name) => loader.load("textures/" + name + ".jpg");
+const nightMap = texture("earth_nightmap");
 const clouds = texture("earth_clouds");
 const sphere = new T.SphereGeometry(1, 96, 64);
 const worlds = [];
@@ -118,11 +96,12 @@ function planet(label, name, x, y, z, radius, tint, tilt, phase) {
     uniforms: {
       surface: { value: texture(name) },
       clouds: { value: clouds },
+      nightMap: { value: nightMap },
       time,
       earth: { value: name === "earth_daymap" },
       phase: { value: phase },
       lightDirection: {
-        value: vec(x < 0 ? 0.55 : -0.62, 0.52, 0.33).normalize(),
+        value: vec(x < 0 ? 0.55 : -0.62, 0.52, -1.6).normalize(),
       },
       glow: { value: new T.Color(tint) },
     },
@@ -139,7 +118,7 @@ function planet(label, name, x, y, z, radius, tint, tilt, phase) {
     fragmentShader: `
  varying vec3 n,eye;
  varying vec2 tex;
- uniform sampler2D surface,clouds;
+ uniform sampler2D surface,clouds,nightMap;
  uniform bool earth;
  uniform float time,phase;
  uniform vec3 glow,lightDirection;
@@ -158,8 +137,14 @@ function planet(label, name, x, y, z, radius, tint, tilt, phase) {
      base=mix(base,vec3(.98,.98,1.),smoothstep(.05,.92,vapor));
    }
    float sunlit=smoothstep(-.15,.38,daylight);
-   vec3 color=base*(.065+sunlit*(.58+.51*max(daylight,0.)))+vec3(.012,.018,.06);
-   color+=glow*(.44*pow(rim,3.)+pow(rim,10.))*(.16+sunlit);
+   vec3 color=base*(.022+sunlit*(.23+.49*max(daylight,0.)))+vec3(.002,.005,.016);
+   if(earth){
+     float city=texture2D(nightMap,coord).r;
+     color=base*vec3(.012,.029,.062)+vec3(.002,.005,.016);
+     color+=vec3(.52,.76,1.)*smoothstep(.12,.94,city)*(.94-.55*rim);
+     color+=vec3(.02,.12,.29)*pow(rim,4.);
+   }
+   color+=glow*(.44*pow(rim,3.)+pow(rim,10.))*(.18+.58*sunlit);
    gl_FragColor=vec4(color,1.);
  }`,
   });
@@ -179,7 +164,7 @@ function planet(label, name, x, y, z, radius, tint, tilt, phase) {
      vec3 normal=normalize(n);
      float edge=abs(dot(normal,normalize(eye)));
      float light=smoothstep(-.5,.6,dot(normal,lightDirection));
-     gl_FragColor=vec4(glow,pow(edge/.47,8.)*(.12+.77*light));
+     gl_FragColor=vec4(glow,pow(edge/.47,8.)*(.075+.5*light));
    }`,
     }),
   );
@@ -261,176 +246,14 @@ scene.add(rocks);
 function updateWorlds() {
   sunAxis.subVectors(solarCenter, camera.position).normalize();
   sun.position.copy(sunAxis);
-  for (const { group, center, radius, label } of worlds) {
-    group.visible = atmosphere.value < 0.98 || label === "달";
-    if (!group.visible) continue;
+  for (const { group, center, radius } of worlds) {
     const offset = group.position.subVectors(center, camera.position);
     const distance = offset.length();
     // Preserve angular diameter at long range, within the camera far plane.
     const depth = clamp(distance, radius * 1.16, 3650);
     offset.setLength(depth).add(camera.position);
-    const visibility = label === "달" ? 1 : 1 - atmosphere.value;
-    group.scale.setScalar(
-      visibility * radius * min(1, depth / max(distance, 1)),
-    );
+    group.scale.setScalar(radius * min(1, depth / max(distance, 1)));
   }
-}
-
-// The coast uses the same height field for shading the shallows and placing trees.
-const coast = new T.Group();
-scene.add(coast);
-const seaLevel = -72;
-const coastSize = 7200;
-function elevation(x, z) {
-  const channel = x - 175 * sin(z * 0.004) - 68 * sin(z * 0.012);
-  const ridge = abs(sin(channel * 0.00235 + 0.15 * sin(0.006 * z)));
-  const slopes =
-    138 + 76 * cos(0.009 * z + 0.004 * x) + 54 * sin(0.017 * x + 0.006 * z);
-  return (
-    ridge * slopes -
-    74 +
-    21 * sin(0.016 * x + 0.018 * z) +
-    11 * cos(0.036 * z - 0.019 * x) +
-    5 * sin(0.058 * x + 0.082 * z)
-  );
-}
-const terrain = new T.PlaneGeometry(coastSize, coastSize, 384, 384).rotateX(
-  -PI / 2,
-);
-const ocean = terrain.clone();
-const heights = [],
-  pigments = [];
-const coords = terrain.attributes.position;
-for (let i = 0; i < coords.count; i++) {
-  const x = coords.getX(i),
-    z = coords.getZ(i);
-  const y = elevation(x, z);
-  heights.push(y);
-  coords.setY(i, y);
-  const tone =
-    y < 6
-      ? 0xffcc94
-      : y < 50
-        ? 0xc08c54
-        : y < 100
-          ? 0x94665b
-          : y < 154
-            ? 0x725875
-            : 0xd6b5a8;
-  pigments.push(
-    ...new T.Color(tone).multiplyScalar(0.75 + 0.25 * random()).toArray(),
-  );
-}
-terrain.setAttribute("color", new T.Float32BufferAttribute(pigments, 3));
-terrain.computeVertexNormals();
-const cliffs = new T.Mesh(
-  terrain,
-  new T.MeshLambertMaterial({ vertexColors: true, flatShading: true }),
-);
-coast.add(cliffs);
-const grove = new T.InstancedMesh(
-  new T.IcosahedronGeometry(1, 0),
-  new T.MeshLambertMaterial({ flatShading: true }),
-  18000,
-);
-let treeIndex = 0;
-const tree = new T.Object3D();
-for (let i = 0; i < 65000 && treeIndex < grove.count; i++) {
-  const x = (random() - 0.5) * 4300,
-    z = (random() - 0.5) * 6100;
-  const y = elevation(x, z);
-  if (y < 8 || y > 125 || sin(x * 0.023) + cos(z * 0.031) < -0.85) continue;
-  const r = 6 + random() * 9;
-  tree.position.set(x, y + r * 0.42, z);
-  tree.rotation.y = random() * tau;
-  tree.scale.set(r, r * (0.96 + random()), r);
-  tree.updateMatrix();
-  grove.setMatrixAt(treeIndex, tree.matrix);
-  const hue = sin(x * 0.033) + cos(0.019 * z) + random();
-  const tint =
-    hue < -0.4
-      ? 0x404067
-      : hue < 0.22
-        ? 0x872e4a
-        : hue < 1.15
-          ? 0xe45124
-          : 0xffad39;
-  grove.setColorAt(
-    treeIndex++,
-    new T.Color(tint).multiplyScalar(0.65 + 0.42 * random()),
-  );
-}
-grove.count = treeIndex;
-coast.add(grove);
-ocean.setAttribute("coast", new T.Float32BufferAttribute(heights, 1));
-const water = new T.Mesh(
-  ocean,
-  new T.ShaderMaterial({
-    uniforms: { time, sunAxis: { value: sunAxis }, atmosphere },
-    vertexShader: `
- attribute float coast;
- varying vec3 point;
- varying float level;
- void main(){
-   point=(modelMatrix*vec4(position,1.)).xyz;
-   level=coast;
-   gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
- }`,
-    fragmentShader: `
- varying vec3 point;
- varying float level;
- uniform float time;
- uniform vec3 sunAxis;
- uniform float atmosphere;
- void main(){
-   vec3 eye=point-cameraPosition;
-   vec2 p=point.xz;
-   float dist=length(eye);
-   float swell=sin(p.x*.092+p.y*.27+time*.93)+cos(p.y*.45-time);
-   float wave=sin(p.y*.9+sin(p.x*.19)+time*1.7)+sin(p.x*.47+p.y*1.77-time*2.)+swell*.65;
-   float shallows=exp(min(level+.8*swell,0.)*.053);
-   vec3 col=mix(vec3(.055,.16,.36),vec3(.14,.75,.8),shallows);
-   float fresnel=pow(1.-abs(normalize(eye).y),3.);
-   col+=vec3(.29,.21,.34)*fresnel+.016*floor(wave*2.);
-   float spec=pow(max(0.,dot(normalize(eye.xz),normalize(sunAxis.xz))),26.);
-   col+=spec*vec3(.86,.42,.16)*(.4+fresnel);
-   float sparkle=smoothstep(2.66-spec*3.1,3.-spec*3.1,wave);
-   col=mix(col,vec3(1.,.98,.91),sparkle);
-   if(level>-2.1+1.2*swell+.5*wave)col=vec3(.96,.96,.91);
-   col=mix(col,vec3(1.,.688,.595),smoothstep(360.,2440.,dist));
-   gl_FragColor=vec4(col,atmosphere*(1.-smoothstep(2150.,3100.,dist)));
- }`,
-  }),
-);
-coast.add(water);
-coast.position.y = seaLevel;
-const layers = [water, cliffs, grove];
-for (const layer of layers) {
-  layer.material.transparent = true;
-  layer.renderOrder = -1;
-}
-// Blend distant ridges into the horizon before the edge of the mesh.
-for (const layer of [cliffs, grove]) {
-  layer.material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <fog_fragment>",
-      `
-      #include <fog_fragment>
-      gl_FragColor.a*=1.-smoothstep(1420.,2310.,vFogDepth);
-    `,
-    );
-  };
-}
-function updateAtmosphere() {
-  const edge = max(abs(position.x), abs(position.z));
-  const air =
-    clamp((970 - position.y) / 570, 0, 1) * clamp((3550 - edge) / 980, 0, 1);
-  atmosphere.value = air * air * (3 - 2 * air);
-  coast.visible = air > 0;
-  for (const layer of layers) layer.material.opacity = atmosphere.value;
-  scene.fog.color.set(0x080e26).lerp(haze, atmosphere.value);
-  dust.visible = air < 0.85;
-  rocks.visible = air < 0.6;
 }
 
 // Local particles supply translational parallax against the distant sky.
@@ -509,10 +332,10 @@ for (const sign of [-1, 1]) {
       j === 4 ? gold : blue,
     );
   block(sign * 1.55, 0.32, 5.1, 1.37, 1.4, 0.36, 0x522736);
-  block(sign * 1.55, 0.32, 5.32, 1.12, 1.12, 0.15, 0xff6429, false);
-  block(sign * 1.55, 0.32, 5.42, 0.88, 0.88, 0.15, 0xffef95, false);
+  block(sign * 1.55, 0.32, 5.32, 1.12, 1.12, 0.15, 0x168cff, false);
+  block(sign * 1.55, 0.32, 5.42, 0.88, 0.88, 0.15, 0xbeffff, false);
   for (let j = 0; j < 5; j++) {
-    const r = 0.85 - j * 0.151;
+    const r = 0.76 - j * 0.135;
     flames.push(
       block(
         sign * 1.55,
@@ -521,7 +344,7 @@ for (const sign of [-1, 1]) {
         r,
         r,
         1,
-        j < 2 ? 0xfff9c0 : j < 4 ? 0xffac38 : 0xff5933,
+        j < 2 ? 0xe2ffff : j < 4 ? 0x56edff : 0x3178ff,
         false,
       ),
     );
@@ -548,7 +371,7 @@ const engineGlow = new T.ShaderMaterial({
    float radius=length(v);
    float flare=exp(-abs(v.y)*47.-abs(v.x)*3.);
    float glow=pow(max(0.,1.-radius),4.);
-   gl_FragColor=vec4(vec3(1.,.36,.075),glow*1.9+flare*.58);
+   gl_FragColor=vec4(vec3(.055,.42,1.),glow*1.9+flare*.58);
  }`,
 });
 for (const side of [-1, 1]) {
@@ -586,9 +409,9 @@ const trails = [-7.7, 7.7, -1.55, 1.55].map((offset) => {
   const ribbon = new T.Mesh(
     geometry,
     new T.MeshBasicMaterial({
-      color: 0xfff5df,
+      color: 0x85cdff,
       transparent: true,
-      opacity: abs(offset) > 2 ? 0.69 : 0.17,
+      opacity: abs(offset) > 2 ? 0.68 : 0.24,
       side: T.DoubleSide,
       depthWrite: false,
     }),
@@ -607,7 +430,7 @@ function updateTrails() {
     const position = ribbon.geometry.attributes.position;
     for (let i = 0; i < 96; i++) {
       const p = history[min(i, history.length - 1)];
-      const width = (wing ? 0.055 : 0.34 + boost * 0.36) * (1 - i / 96);
+      const width = (wing ? 0.095 : 0.46 + boost * 0.46) * (1 - i / 96);
       position.setXYZ(i * 2, p.x, p.y - width, p.z);
       position.setXYZ(i * 2 + 1, p.x, p.y + width, p.z);
     }
@@ -710,15 +533,7 @@ function formation(enemy) {
     (slot * spread * (mode === "ready" ? 1 : cos(clock * 0.4)) +
       sin(phase) * spread * 0.53);
   const vertical = depth * (0.055 + 0.105 * cos(phase * 1.35));
-  const target = vec(lateral, vertical, -depth)
-    .applyEuler(ship.rotation)
-    .add(position);
-  if (coast.visible)
-    target.y = max(
-      target.y,
-      seaLevel + max(0, elevation(target.x, target.z)) + 44,
-    );
-  return target;
+  return vec(lateral, vertical, -depth).applyEuler(ship.rotation).add(position);
 }
 function deployFleet() {
   waves[wave].forEach((kind, index) => {
@@ -987,18 +802,11 @@ $("sound").onclick = () => {
   $("sound").textContent = enabled ? "음향 ON" : "음향 OFF";
   gain.gain.setTargetAtTime(enabled ? 0.07 : 0, audio.currentTime, 0.05);
 };
-let launchAltitude = 147;
-$("orbit").onclick = () => {
-  launchAltitude = launchAltitude === 147 ? 1120 : 147;
-  $("orbit").textContent =
-    launchAltitude === 147 ? "우주에서 시작" : "해안에서 시작";
-  start();
-};
 function start() {
   if (mode !== "pause") {
     score = heading = pitch = bank = roll = boost = follow = tilt = 0;
     speed = 112;
-    position.set(0, launchAltitude, 820);
+    position.set(0, 147, 820);
     clearBattle();
     trails.forEach((t) => (t.history.length = 0));
   }
@@ -1015,7 +823,6 @@ function stop(state, text) {
   touch.clear();
   $("menu").hidden = false;
   $("pause").hidden = true;
-  $("orbit").hidden = state === "pause";
   $("message").textContent = text;
   $("start").textContent = state === "pause" ? "▶　비행 계속" : "↻　다시 비행";
 }
@@ -1121,10 +928,6 @@ function fly(dt) {
   position.x -= sin(heading) * cos(pitch) * distance;
   position.z -= cos(heading) * cos(pitch) * distance;
   position.y += sin(pitch) * distance;
-  if (max(abs(position.x), abs(position.z)) < coastSize / 2) {
-    const ground = max(0, elevation(position.x, position.z));
-    position.y = max(position.y, seaLevel + ground + 48);
-  }
 }
 let mapOpen = false;
 function toggleMap() {
@@ -1414,7 +1217,7 @@ function frame(now) {
         156 + 16 * sin(clock * 0.6),
         820 - 100 * sin(clock * 0.35),
       );
-      bank = 0.22 * sin(clock * 0.72) - 0.27;
+      bank = 0.28 * sin(clock * 0.72) - 0.24;
       heading = 0.1 * sin(clock * 0.42);
       pitch = 0.025 * cos(clock * 0.6);
     } else {
@@ -1430,7 +1233,7 @@ function frame(now) {
   ship.visible = !cockpit;
   engineGlow.uniforms.power.value = boost;
   flames.forEach((f, i) => {
-    const length = (1.06 + boost * 1.46) * (1 + 0.1 * sin(clock * 65 + i));
+    const length = (0.88 + boost * 1.26) * (1 + 0.1 * sin(clock * 65 + i));
     f.position.z = 5.5 + ((i % 5) + 0.5) * length;
     f.scale.z = length * 1.2;
   });
@@ -1443,15 +1246,14 @@ function frame(now) {
     camera.rotation.copy(ship.rotation);
   } else {
     const distance = innerWidth < 650 ? 38 : 33;
-    camera.rotation.set(tilt - 0.235, follow, bank * 0.29, "YXZ");
+    camera.rotation.set(tilt - 0.16, follow, bank * 0.29, "YXZ");
     camera.position
       .copy(position)
       .add(vec(0, 2.8, distance).applyQuaternion(camera.quaternion));
   }
   sky.position.copy(camera.position);
-  updateAtmosphere();
   updateWorlds();
-  if (dust.visible) updateDust();
+  updateDust();
   camera.updateMatrixWorld();
   if (mode === "ready" || mode === "fly") battle(dt);
   renderer.render(scene, camera);

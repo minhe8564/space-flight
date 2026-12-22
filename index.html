@@ -12,7 +12,7 @@
     }
     body {
       margin: 0;
-      background: #171932;
+      background: #010209;
       color: ivory;
       font: 14px system-ui;
       overflow: hidden;
@@ -56,23 +56,6 @@
     button:hover {
       background: #344264;
     }
-    body:has(#menu:not([hidden]))::before {
-      content: "";
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      background: radial-gradient(
-        ellipse 72% 55% at 0 90%,
-        #081021bd,
-        transparent
-      );
-      z-index: 1;
-    }
-    nav,
-    footer,
-    section {
-      z-index: 2;
-    }
     section {
       left: 5vw;
       bottom: 11vh;
@@ -86,26 +69,15 @@
       letter-spacing: -0.06em;
     }
     small {
+      color: #9edfff;
       letter-spacing: 4px;
-      font-weight: 800;
-      color: #ffe1a2;
-    }
-    #launch {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-top: 10px;
-    }
-    #orbit {
-      background: #101833bc;
-      padding: 13px 20px;
     }
     #start {
-      background: #ffcf75;
-      color: #211d34;
+      background: #92ecff;
+      color: #04152a;
       border: none;
       padding: 14px 29px;
-      box-shadow: 0 3px 0 #b66534;
+      margin-top: 6px;
     }
     footer {
       bottom: 0;
@@ -151,10 +123,7 @@
     <small>SOLAR DEFENSE</small>
     <h1>BLUE COMET</h1>
     <div id="message">세 차례 침공하는 적 함대를 격파하세요.</div>
-    <div id="launch">
-      <button id="start">▶　전투 시작</button
-      ><button id="orbit">우주에서 시작</button>
-    </div>
+    <button id="start">▶　전투 시작</button>
   </section>
   <footer>
     <span
