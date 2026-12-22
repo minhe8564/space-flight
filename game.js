@@ -539,14 +539,20 @@ function deployFleet() {
   waves[wave].forEach((kind, index) => {
     const model = buildEnemy(kind);
     const slot = [0, -1, 1, 1.85, -1.85][index];
+    const duration = [2.6, 3.15, 3.9][kind];
     const enemy = {
       model,
       slot,
       kind,
       hp: types[kind].health,
-      cooldown: 1.4 + index * 0.61,
+      cooldown: wave === 0 ? 1.4 + index * 0.61 : 0.8 + index * 0.12,
+      duration,
+      arrival: wave === 0 ? duration : -index * 0.28,
+      side: Math.sign(slot) || (wave === 1 ? -1 : 1),
     };
-    model.position.copy(formation(enemy));
+    enemy.anchor = formation(enemy);
+    model.position.copy(enemy.anchor);
+    model.visible = wave === 0;
     scene.add(model);
     enemies.push(enemy);
   });
@@ -606,6 +612,8 @@ function acquire() {
   let best = Infinity;
   locked = null;
   for (const enemy of enemies) {
+    if (!enemy.model.visible || position.distanceTo(enemy.model.position) > 650)
+      continue;
     const screen = enemy.model.position.clone().project(camera);
     if (screen.z > 1 || screen.z < -1 || abs(screen.x) > 1 || abs(screen.y) > 1)
       continue;
@@ -653,7 +661,7 @@ function fire() {
   if (!enemies.length) {
     for (const bolt of bolts) scene.remove(bolt.model);
     bolts.length = 0;
-    nextWave = 1.7;
+    nextWave = wave === waves.length - 1 ? 1.7 : 0.45;
   }
 }
 function volley(enemy) {
@@ -680,16 +688,39 @@ function volley(enemy) {
     bolts.push({ model, velocity, life: 3, damage: type.damage });
   }
 }
+function advanceEnemy(enemy, dt) {
+  const { model, anchor, kind, side, duration } = enemy;
+  anchor.lerp(formation(enemy), 1 - Math.exp(-dt * (kind === 0 ? 3.9 : 2.6)));
+  enemy.arrival = min(duration, enemy.arrival + dt);
+  model.visible = enemy.arrival >= 0;
+  if (!model.visible) return;
+
+  // Track the moving formation throughout the approach so the ship
+  // matches both its position and velocity when it joins the fight.
+  const remaining = 1 - enemy.arrival / duration;
+  model.position.copy(anchor);
+  if (remaining > 0) {
+    const spread = min(1, camera.aspect * 0.74);
+    const offset = vec(
+      side * spread * (520 + 740 * remaining),
+      (enemy.slot < 0 ? -320 : 360) * remaining,
+      -2140,
+    );
+    offset.multiplyScalar(remaining ** 2).applyQuaternion(ship.quaternion);
+    model.position.add(offset);
+  }
+  model.lookAt(position);
+  const bankIn = side * sin(PI * remaining) ** 2 * 0.78;
+  model.rotateZ((bankIn + 0.32 * sin(clock * 1.6 + enemy.slot)) / (1 + kind));
+}
 function battle(dt) {
   for (const enemy of enemies) {
-    const model = enemy.model;
-    model.position.lerp(
-      formation(enemy),
-      1 - Math.exp(-dt * (enemy.kind === 0 ? 3.9 : 2.6)),
-    );
-    model.lookAt(position);
-    model.rotateZ((0.32 * sin(clock * 1.6 + enemy.slot)) / (1 + enemy.kind));
-    if (mode === "fly" && (enemy.cooldown -= dt) <= 0) {
+    advanceEnemy(enemy, dt);
+    if (
+      mode === "fly" &&
+      enemy.arrival >= enemy.duration &&
+      (enemy.cooldown -= dt) <= 0
+    ) {
       volley(enemy);
       enemy.cooldown = types[enemy.kind].interval;
     }
@@ -756,12 +787,8 @@ function combatHUD(c, w, h) {
   c.textAlign = "center";
   c.shadowColor = "#090718";
   c.shadowBlur = 4;
-  if (nextWave > 0)
-    c.fillText(
-      wave === 2 ? "함대 격멸" : "다음 적 함대 접근 중",
-      w / 2,
-      h * 0.24,
-    );
+  if (nextWave > 0 && wave === waves.length - 1)
+    c.fillText("함대 격멸", w / 2, h * 0.24);
   const cursor = aim();
   c.strokeStyle = locked ? "#6fffff" : "white";
   c.lineWidth = 1.5;
@@ -983,6 +1010,7 @@ function radar(c, w, h) {
   marker(c, 0, 0, 0);
   c.rotate(heading);
   for (const enemy of enemies) {
+    if (!enemy.model.visible) continue;
     const p = enemy.model.position;
     c.fillStyle = enemy === locked ? "#fff48e" : "#ff665d";
     c.beginPath();
@@ -1137,6 +1165,7 @@ function instruments() {
     c.rotate(heading);
     c.scale(r / 950, r / 950);
     for (const enemy of enemies) {
+      if (!enemy.model.visible) continue;
       const p = enemy.model.position;
       c.fillStyle = enemy === locked ? "#72fbff" : "#ff7159";
       c.fillRect(p.x - position.x - 24, p.z - position.z - 24, 48, 48);
