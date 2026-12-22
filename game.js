@@ -288,68 +288,237 @@ function updateDust() {
 const ship = new T.Group(),
   cube = new T.BoxGeometry();
 scene.add(ship);
-const navy = 0x092555,
-  blue = 0x1463ac,
-  ice = 0x98e8ff,
-  gold = 0xffb332;
-function block(x, y, z, w, h, d, color, lit = true) {
-  const mat = lit
-    ? new T.MeshStandardMaterial({ color })
-    : new T.MeshBasicMaterial({ color });
-  const mesh = new T.Mesh(cube, mat);
-  mesh.position.set(x, y, z);
-  mesh.scale.set(w, h, d);
-  ship.add(mesh);
-  return mesh;
-}
-block(0, 0, 0, 2.8, 1.45, 8, navy);
-block(0, 0.71, -0.8, 2.3, 0.45, 7.5, blue);
-block(0, 0.98, -1, 1.85, 0.22, 7.1, ice);
-block(0, 0.14, -4.7, 1.65, 1.1, 2, blue);
-block(0, 0.2, -5.95, 0.88, 0.72, 1, gold);
-block(0, 1.18, -1.6, 1.5, 0.75, 2.8, navy);
-block(0, 1.59, -1.65, 1.18, 0.16, 2.1, 0x55bade);
-const flames = [];
-for (const sign of [-1, 1]) {
-  for (let j = 0; j < 12; j++) {
-    const x = sign * (1.37 + j * 0.57),
-      z = j * 0.42;
-    block(x, 0, z, 0.59, 0.44, 5.4 - j * 0.34, navy);
-    block(x, 0.25, z - 0.24, 0.59, 0.11, 4.6 - j * 0.32, j === 9 ? gold : blue);
-    block(x, 0.32, z - 2.47 + j * 0.17, 0.59, 0.1, 0.42, ice);
+// Build faceted hull sections and swept lifting surfaces in local aircraft axes.
+const graphite = 0x17243f,
+  cobalt = 0x225eac,
+  alloy = 0x91aace,
+  frost = 0xe3f1ff,
+  red = 0xff4933;
+const jets = [],
+  stabilizers = [];
+function airframe(parent) {
+  const positions = [],
+    colors = [];
+  function face(color, a, b, c, d) {
+    const tint = new T.Color(color);
+    for (const point of d ? [a, b, c, a, c, d] : [a, b, c]) {
+      positions.push(...point);
+      colors.push(tint.r, tint.g, tint.b);
+    }
   }
-  block(sign * 7.7, 0.26, 4.5, 0.27, 0.48, 2.7, gold);
-  block(sign * 1.55, 0.32, 2.25, 1.7, 1.8, 5.6, navy);
-  block(sign * 1.55, 1.24, 2, 1.6, 0.16, 5, ice);
-  for (let j = 0; j < 5; j++)
-    block(
-      sign * (1.8 + j * 0.2),
-      1.4 + j * 0.46,
-      3.1 + j * 0.32,
-      0.33,
-      0.5,
-      3.2 - j * 0.42,
-      j === 4 ? gold : blue,
+  // Cross sections are [longitudinal position, centre height, half width, half height].
+  function hull(x, sections, sides = 10) {
+    let previous;
+    for (const [z, y, w, h, color] of sections) {
+      const ring = Array.from({ length: sides }, (_, i) => {
+        const angle = (tau * (i + 0.5)) / sides;
+        return [x + w * sin(angle), y + h * cos(angle), z];
+      });
+      if (previous) {
+        for (let i = 0; i < sides; i++) {
+          const next = (i + 1) % sides;
+          face(color, previous[i], ring[i], ring[next], previous[next]);
+        }
+      }
+      previous = ring;
+    }
+  }
+  function foil(side, inner, outer, thickness, color) {
+    const [x, y, front, back] = inner,
+      [u, v, tip, end] = outer;
+    const a = [side * x, y, front],
+      b = [side * u, v, tip],
+      c = [side * u, v, end],
+      d = [side * x, y, back];
+    const root = [side * x, y + thickness, front * 0.62 + back * 0.38];
+    const edge = [side * u, v + thickness * 0.35, tip * 0.62 + end * 0.38];
+    face(color, a, b, edge, root);
+    face(color, root, edge, c, d);
+    face(graphite, b, c, edge);
+    face(graphite, a, d, c, b);
+  }
+  function finish() {
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute(
+      "position",
+      new T.Float32BufferAttribute(positions, 3),
     );
-  block(sign * 1.55, 0.32, 5.1, 1.37, 1.4, 0.36, 0x522736);
-  block(sign * 1.55, 0.32, 5.32, 1.12, 1.12, 0.15, 0x168cff, false);
-  block(sign * 1.55, 0.32, 5.42, 0.88, 0.88, 0.15, 0xbeffff, false);
-  for (let j = 0; j < 5; j++) {
-    const r = 0.76 - j * 0.135;
-    flames.push(
-      block(
-        sign * 1.55,
-        0.32,
-        5.5,
-        r,
-        r,
-        1,
-        j < 2 ? 0xe2ffff : j < 4 ? 0x56edff : 0x3178ff,
-        false,
-      ),
+    geometry.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+    geometry.computeVertexNormals();
+    const mesh = new T.Mesh(
+      geometry,
+      new T.MeshStandardMaterial({
+        vertexColors: true,
+        side: T.DoubleSide,
+        flatShading: true,
+        roughness: 0.57,
+        metalness: 0.08,
+      }),
+    );
+    parent.add(mesh);
+  }
+  return { face, hull, foil, finish };
+}
+// Separate visual bank from the frame used by steering and targeting.
+const fighter = new T.Group();
+ship.add(fighter);
+const body = airframe(fighter);
+body.hull(0, [
+  [-12, 0, 0, 0],
+  [-9, 0, 0.62, 0.52, alloy],
+  [-5, 0.16, 1.12, 0.89, frost],
+  [-1, 0.1, 1.72, 1.07, alloy],
+  [3, 0.02, 1.78, 0.92, alloy],
+  [6, 0.05, 0.7, 0.55, cobalt],
+  [7, 0.08, 0, 0, graphite],
+]);
+body.hull(0, [
+  [-8, 0.62, 0, 0],
+  [-6, 1, 0.58, 0.71, graphite],
+  [-4.3, 1.14, 0.73, 0.93, 0x4488bb],
+  [-3.8, 1.14, 0.76, 0.91, 0x152b49],
+  [-2.1, 1.06, 0.73, 0.63, 0xffb64d],
+  [-1.7, 1, 0.74, 0.6, graphite],
+  [1, 0.93, 0.45, 0.31, frost],
+  [3, 0.74, 0, 0, alloy],
+]);
+for (const side of [-1, 1]) {
+  const x = side * 1.52;
+  body.foil(side, [0.72, 0.13, -6, 4.1], [7.25, 0.04, 1.2, 4.45], 0.49, alloy);
+  body.foil(
+    side,
+    [7.25, 0.04, 1.2, 4.45],
+    [7.67, 0.04, 1.65, 4.46],
+    0.17,
+    cobalt,
+  );
+  body.foil(
+    side,
+    [7.67, 0.04, 1.65, 4.46],
+    [9.15, 0.04, 3.34, 4.51],
+    0.15,
+    frost,
+  );
+  body.foil(side, [2, 0.24, 3.28, 4.6], [8.9, 0.1, 4.05, 4.68], 0.1, graphite);
+  body.foil(side, [2.5, 0.31, 3.33, 4.25], [7, 0.18, 3.97, 4.41], 0.06, frost);
+  body.foil(
+    side,
+    [1.06, 0.48, -5.84, 0.3],
+    [6.82, 0.24, 1.01, 2.43],
+    0.24,
+    frost,
+  );
+  body.foil(
+    side,
+    [1.7, 0.38, -3.68, -2.7],
+    [7.3, 0.21, 2.22, 2.63],
+    0.12,
+    cobalt,
+  );
+  body.hull(
+    side * 9.12,
+    [
+      [2.2, 0.1, 0, 0],
+      [3.4, 0.12, 0.115, 0.15, graphite],
+      [4.6, 0.12, 0.115, 0.14, alloy],
+      [4.93, 0.12, 0, 0, red],
+    ],
+    6,
+  );
+  // Separate tailplanes hinge in opposite directions during a bank.
+  const tail = new T.Group();
+  tail.position.set(0, -0.19, 5.42);
+  fighter.add(tail);
+  const panel = airframe(tail);
+  panel.foil(
+    side,
+    [1.47, 0, -2.45, 1.21],
+    [6.33, -0.16, 1.42, 2.54],
+    0.24,
+    alloy,
+  );
+  panel.foil(
+    side,
+    [1.68, 0.035, -0.16, 1.33],
+    [6.29, -0.12, 2.05, 2.65],
+    0.09,
+    graphite,
+  );
+  panel.foil(
+    side,
+    [1.89, 0.1, 0.12, 0.93],
+    [5.75, -0.05, 1.89, 2.28],
+    0.08,
+    frost,
+  );
+  panel.finish();
+  stabilizers.push({ tail, side });
+  // Canted twin vertical stabilisers with coloured caps and dark leading edges.
+  body.foil(
+    side,
+    [1.8, 0.55, 0.04, 5.56],
+    [3.77, 4.26, 4.1, 5.87],
+    0.18,
+    graphite,
+  );
+  body.foil(
+    side,
+    [1.68, 0.54, 0.53, 5.48],
+    [3.63, 4.24, 4.32, 5.89],
+    0.12,
+    alloy,
+  );
+  body.foil(
+    side,
+    [3.63, 4.24, 4.32, 5.89],
+    [3.99, 4.93, 4.98, 5.96],
+    0.06,
+    red,
+  );
+  body.face(
+    cobalt,
+    [side * 1.82, 0.89, 4.54],
+    [side * 3.58, 4.18, 5.21],
+    [side * 3.58, 4.18, 5.64],
+    [side * 1.82, 0.89, 5.28],
+  );
+  // Turbine housings taper into concentric, recessed exhaust rings.
+  body.hull(
+    x,
+    [
+      [-5, 0, 0, 0],
+      [-3.2, 0.04, 0.77, 0.77, graphite],
+      [-0.1, 0.06, 1.05, 1.04, frost],
+      [3.94, 0.06, 1.22, 1.2, alloy],
+      [4.88, 0.06, 1.12, 1.07, cobalt],
+      [5.2, 0.06, 1.13, 1.09, graphite],
+      [5.5, 0.06, 1.09, 1.05, alloy],
+      [6.45, 0.06, 0.98, 0.97, 0x354360],
+      [6.61, 0.06, 0.89, 0.88, graphite],
+      [6.62, 0.06, 0.67, 0.67, 0x667087],
+      [6.26, 0.06, 0.62, 0.62, graphite],
+    ],
+    16,
+  );
+  for (let j = 0; j < 4; j++) {
+    const z = 2.33 + j * 0.36;
+    body.face(
+      graphite,
+      [x - 0.42, 1.21, z],
+      [x + 0.42, 1.21, z],
+      [x + 0.35, 1.21, z + 0.15],
+      [x - 0.35, 1.21, z + 0.15],
     );
   }
+  const core = new T.Mesh(
+    new T.SphereGeometry(0.64, 16, 10),
+    new T.MeshBasicMaterial({ color: 0xfff6d2 }),
+  );
+  core.scale.z = 0.3;
+  core.position.set(x, 0.06, 6.46);
+  fighter.add(core);
 }
+body.finish();
 // Camera-facing engine bloom follows the nozzles in either bank direction.
 const engineGlow = new T.ShaderMaterial({
   transparent: true,
@@ -367,74 +536,116 @@ const engineGlow = new T.ShaderMaterial({
  }`,
   fragmentShader: `
  varying vec2 v;
+ uniform float power;
  void main(){
    float radius=length(v);
    float flare=exp(-abs(v.y)*47.-abs(v.x)*3.);
    float glow=pow(max(0.,1.-radius),4.);
-   gl_FragColor=vec4(vec3(.055,.42,1.),glow*1.9+flare*.58);
+   gl_FragColor=vec4(mix(vec3(1.,.31,.07),vec3(1.,.47,.12),power),glow*1.35+flare*.24);
+ }`,
+});
+const jetMaterial = new T.ShaderMaterial({
+  uniforms: { power: engineGlow.uniforms.power, time },
+  transparent: true,
+  depthWrite: false,
+  blending: T.AdditiveBlending,
+  vertexShader: `
+ varying float distanceAlong;
+ void main(){
+   distanceAlong=position.z*.5+.5;
+   vec3 p=vec3(position.xy*(1.-distanceAlong),distanceAlong);
+   gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+ }`,
+  fragmentShader: `
+ uniform float power,time;
+ varying float distanceAlong;
+ void main(){
+   float t=distanceAlong;
+   float pulse=.93+.07*sin(time*54.-t*28.);
+   vec3 flame=mix(vec3(1.,.37,.085),vec3(1.,.63,.15),power);
+   vec3 color=mix(vec3(1.,.97,.86),flame,smoothstep(.01,.48,t));
+   gl_FragColor=vec4(color,pulse*(1.+power*.94)*(1.-smoothstep(.38,.99,t)));
  }`,
 });
 for (const side of [-1, 1]) {
-  const exhaust = new T.Mesh(new T.PlaneGeometry(9, 9), engineGlow);
-  exhaust.position.set(1.55 * side, 0.32, 6.65);
-  ship.add(exhaust);
-  // Armoured wing roots, navigation lights and twin tail stabilizers.
-  block(side * 1.55, 1.34, 2.8, 0.92, 0.1, 3.4, blue);
-  for (let j = 0; j < 4; j++) {
-    block(side * 1.55, 1.41, 2 + j * 0.46, 0.72, 0.085, 0.22, navy);
-  }
-  block(side * 3.8, 0.34, 1.52, 0.19, 0.06, 3.2, gold);
-  block(
-    side * 7.7,
-    0.58,
-    5.65,
-    0.25,
-    0.18,
-    0.58,
-    side > 0 ? 0x73fffa : 0xff3848,
-    false,
-  );
-  block(side * 2.55, 0.21, 4.18, 1.25, 0.15, 3.6, ice).rotation.y = side * 0.41;
-  block(side * 2.95, 0.13, 5.24, 1.66, 0.16, 1.73, blue).rotation.y =
-    side * 0.41;
+  const glow = new T.Mesh(new T.PlaneGeometry(5, 5), engineGlow);
+  glow.position.set(1.52 * side, 0.06, 6.8);
+  fighter.add(glow);
+  const jet = new T.Mesh(new T.SphereGeometry(1, 16, 22), jetMaterial);
+  jet.position.set(1.52 * side, 0.06, 6.5);
+  fighter.add(jet);
+  jets.push(jet);
 }
-
-const trails = [-7.7, 7.7, -1.55, 1.55].map((offset) => {
-  const geometry = new T.BufferGeometry(),
-    points = new Float32Array(96 * 6);
-  geometry.setAttribute("position", new T.Float32BufferAttribute(points, 3));
-  const indices = [];
-  for (let i = 0; i < 190; i++) indices.push(i, i + 1, i + 2);
-  geometry.setIndex(indices);
-  const ribbon = new T.Mesh(
-    geometry,
-    new T.MeshBasicMaterial({
-      color: 0x85cdff,
-      transparent: true,
-      opacity: abs(offset) > 2 ? 0.68 : 0.24,
-      side: T.DoubleSide,
-      depthWrite: false,
-    }),
+function animateFlight() {
+  fighter.rotation.z = bank * 0.53;
+  fighter.rotation.x = clamp((pitch - tilt) * 0.34, -0.08, 0.08);
+  engineGlow.uniforms.power.value = boost;
+  jets.forEach((jet, i) => {
+    const flicker = 0.96 + 0.04 * sin(clock * 57 + i);
+    jet.scale.set(0.83, 0.83, (2.5 + boost * 7.5) * flicker);
+  });
+  for (const { tail, side } of stabilizers) {
+    tail.rotation.x = clamp(
+      (pitch - tilt) * 1.5 + side * bank * 0.25,
+      -0.38,
+      0.38,
+    );
+  }
+}
+// Each ribbon follows the world-space path of a wingtip, including during rolls.
+const trailSamples = 100;
+const trails = [-1, 1].map((side) => {
+  const geometry = new T.BufferGeometry();
+  const points = new T.Float32BufferAttribute(
+    new Float32Array(trailSamples * 6),
+    3,
   );
+  geometry.setAttribute("position", points);
+  const indices = [],
+    fade = [];
+  for (let i = 0; i < trailSamples; i++) {
+    const j = i * 2;
+    if (i > 0) indices.push(j - 2, j - 1, j, j, j - 1, j + 1);
+    const intensity = (1 - i / trailSamples) ** 1.3;
+    fade.push(intensity, intensity);
+  }
+  geometry.setIndex(indices);
+  geometry.setAttribute("fade", new T.Float32BufferAttribute(fade, 1));
+  const material = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+    vertexShader: `attribute float fade;varying float alpha;
+   void main(){alpha=fade;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader: `varying float alpha;
+   void main(){gl_FragColor=vec4(.84,.93,1.,alpha*.85);}`,
+  });
+  const ribbon = new T.Mesh(geometry, material);
   ribbon.frustumCulled = false;
   scene.add(ribbon);
-  return { offset, ribbon, history: [] };
+  return { side, ribbon, history: [], points };
 });
 function updateTrails() {
-  for (const { offset, ribbon, history } of trails) {
-    const wing = abs(offset) > 2;
-    const tip = ship.localToWorld(vec(offset, 0.3, wing ? 5.7 : 5.5));
-    if (!history.length || tip.distanceTo(history[0]) > 2.2)
+  const tangent = vec(),
+    normal = vec();
+  for (const { side, history, points } of trails) {
+    const tip = fighter.localToWorld(vec(side * 9.12, 0.12, 4.85));
+    if (!history.length || tip.distanceTo(history[0]) > 1.6)
       history.unshift(tip);
-    if (history.length > 96) history.pop();
-    const position = ribbon.geometry.attributes.position;
-    for (let i = 0; i < 96; i++) {
-      const p = history[min(i, history.length - 1)];
-      const width = (wing ? 0.095 : 0.46 + boost * 0.46) * (1 - i / 96);
-      position.setXYZ(i * 2, p.x, p.y - width, p.z);
-      position.setXYZ(i * 2 + 1, p.x, p.y + width, p.z);
+    if (history.length >= trailSamples) history.pop();
+    for (let i = 0; i < trailSamples; i++) {
+      const p = i === 0 ? tip : history[min(i - 1, history.length - 1)];
+      const next = history[min(i, history.length - 1)];
+      tangent.subVectors(
+        next,
+        i < 2 ? tip : history[min(i - 2, history.length - 1)],
+      );
+      normal.subVectors(camera.position, p).cross(tangent).normalize();
+      normal.multiplyScalar(0.032 + 0.013 * boost);
+      points.setXYZ(i * 2, p.x - normal.x, p.y - normal.y, p.z - normal.z);
+      points.setXYZ(i * 2 + 1, p.x + normal.x, p.y + normal.y, p.z + normal.z);
     }
-    position.needsUpdate = true;
+    points.needsUpdate = true;
   }
 }
 const types = [
@@ -640,7 +851,7 @@ function fire() {
         .multiplyScalar(900)
         .add(position);
   for (const side of [-1, 1]) {
-    const start = ship.localToWorld(vec(side * 6, 0, -2));
+    const start = fighter.localToWorld(vec(side * 6, 0.16, -0.24));
     const beam = new T.Mesh(cube, pigment(0x7bffff));
     beam.position.lerpVectors(start, target, 0.5);
     beam.scale.set(0.32, 0.32, start.distanceTo(target));
@@ -1253,33 +1464,29 @@ function frame(now) {
       const steps = Math.ceil(dt * 120);
       for (let i = 0; i < steps && mode === "fly"; i++) fly(dt / steps);
     }
-    follow = ease(follow, heading, 8, dt);
+    follow = ease(follow, heading, 5.6, dt);
     tilt = ease(tilt, pitch, 8, dt);
     if (engine) engine.frequency.value = 38 + speed * 0.29;
   }
   ship.position.copy(position);
   ship.rotation.set(pitch, heading, bank + roll, "YXZ");
   ship.visible = !cockpit;
-  engineGlow.uniforms.power.value = boost;
-  flames.forEach((f, i) => {
-    const length = (0.88 + boost * 1.26) * (1 + 0.1 * sin(clock * 65 + i));
-    f.position.z = 5.5 + ((i % 5) + 0.5) * length;
-    f.scale.z = length * 1.2;
-  });
-  if (mode === "fly") updateTrails();
-  for (const trail of trails) trail.ribbon.visible = mode !== "ready";
+  animateFlight();
   camera.fov = (innerWidth < 650 ? 84 : 72) + boost * 14;
   camera.updateProjectionMatrix();
   if (cockpit) {
     camera.position.copy(position);
     camera.rotation.copy(ship.rotation);
   } else {
-    const distance = innerWidth < 650 ? 38 : 33;
-    camera.rotation.set(tilt - 0.16, follow, bank * 0.29, "YXZ");
+    const distance = innerWidth < 650 ? 40 : 32;
+    camera.rotation.set(tilt - 0.205, follow, bank * 0.23, "YXZ");
     camera.position
       .copy(position)
-      .add(vec(0, 2.8, distance).applyQuaternion(camera.quaternion));
+      .add(vec(0, 4.25, distance).applyQuaternion(camera.quaternion));
   }
+  if (mode === "fly") updateTrails();
+  for (const trail of trails)
+    trail.ribbon.visible = mode !== "ready" && !cockpit;
   sky.position.copy(camera.position);
   updateWorlds();
   updateDust();
