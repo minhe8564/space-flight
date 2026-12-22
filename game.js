@@ -56,12 +56,14 @@ uniform vec3 sunAxis;
 float hash(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*45758.23);}
 void main(){
  vec3 d=normalize(ray);
-
  vec3 g=normalize(vec3(d.x+.4*d.y,d.y-.4*d.x,d.z));
  vec2 uv=vec2(atan(g.x,-g.z)/6.283+.5,asin(g.y)/3.142+.5);
  vec3 stars=texture2D(galaxy,uv).rgb;
- // Retain fine stars while suppressing the diffuse sky glow.
- vec3 col=vec3(.002,.004,.012)+pow(stars,vec3(1.34))*vec3(.55,.72,1.06);
+
+ float air=1.-smoothstep(480.,1800.,cameraPosition.y);
+ float horizon=exp(-6.*max(d.y,0.));
+ vec3 col=vec3(.012,.022,.074)+stars*vec3(.54,.76,1.2);
+ col+=air*(vec3(.036,.061,.16)+vec3(.27,.47,.56)*horizon);
  for(int i=0;i<2;i++){
    vec2 p=uv*vec2(1170.,585.)*(1.+float(i)*.76);
    float id=hash(floor(p));
@@ -71,10 +73,11 @@ void main(){
    }
  }
  float radius=distance(d,sunAxis);
+ col+=air*vec3(.42,.66,.8)*exp(-8.*radius);
  col+=vec3(.24,.54,1.)*(.23*exp(-90.*radius)+.75*exp(-380.*radius));
- if(radius<.0035){
+ if(radius<.013){
    vec3 side=normalize(cross(sunAxis,vec3(0.,1.,0.)));
-   vec2 disk=vec2(dot(d,side),dot(d,cross(side,sunAxis)))/.007+.5;
+   vec2 disk=vec2(dot(d,side),dot(d,cross(side,sunAxis)))/.026+.5;
    col=vec3(.77,.9,1.)*(.83+.17*texture2D(solar,disk).r);
  }
  gl_FragColor=vec4(col,1.);
@@ -83,6 +86,80 @@ void main(){
 );
 sky.renderOrder = -2;
 scene.add(sky);
+// Recenter the mesh without moving the waves. World coordinates keep
+// reflections and shoals anchored as the camera banks and accelerates.
+const ocean = new T.Mesh(
+  new T.PlaneGeometry(7600, 7600).rotateX(-PI / 2),
+  new T.ShaderMaterial({
+    uniforms: { time, sunAxis: { value: sunAxis } },
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+varying vec3 point;
+void main(){
+  point=(modelMatrix*vec4(position,1.)).xyz;
+  gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
+}`,
+    fragmentShader: `
+varying vec3 point;
+uniform float time;
+uniform vec3 sunAxis;
+float hash(vec2 p){
+  vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
+  q+=dot(q,q.yzx+33.33);
+  return fract((q.x+q.y)*q.z);
+}
+float noise(vec2 p){
+  vec2 i=floor(p),f=fract(p);
+  f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+             mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+void main(){
+  vec3 ray=point-cameraPosition;
+  float dist=length(ray);
+  vec3 d=ray/dist;
+  vec2 p=point.xz;
+  // Broad, uneven bands of submerged reefs.
+  float shelf=noise(p*.0022+4.)+.36*noise(p*.006)+.14*noise(p*.018);
+  float shallow=smoothstep(.68,1.22,shelf);
+  vec3 water=mix(vec3(.032,.078,.218),vec3(.04,.47,.63),shallow);
+  water=mix(water,vec3(.19,.79,.78),smoothstep(.98,1.29,shelf));
+  // Cross two swells and filter out ripples smaller than a pixel.
+  float t=time;
+  float swell=noise(p*vec2(.035,.087)+vec2(.14,-.39)*t);
+  vec2 q=mat2(.94,.34,-.34,.94)*p;
+  float chop=noise(q*vec2(.086,.21)+vec2(-.27,.63)*t+swell);
+  vec2 uv=p*vec2(.16,.64)+vec2(.12,-1.12)*t+chop;
+  float detail=1.-smoothstep(.45,2.5,length(fwidth(uv)));
+  float ripple=mix(.5,noise(uv),detail);
+  if(dist<185.){
+    float fine=noise(uv*3.8+vec2(.25,1.9)*t);
+    ripple=mix(ripple,fine,.52*(1.-smoothstep(40.,185.,dist)));
+  }
+  float wave=.41*swell+.34*chop+.25*ripple;
+  water+=vec3(.046,.098,.125)*floor((wave-.5)*9.)*.34;
+  float grazing=pow(1.-abs(d.y),3.);
+  water+=vec3(.14,.19,.29)*grazing;
+  // Break the light path into short, irregular silver facets.
+  vec3 mirror=reflect(d,vec3(0,1,0));
+  vec3 delta=mirror-sunAxis;
+  float shine=exp(-15.*dot(delta.xz,delta.xz)-5.*delta.y*delta.y);
+  float glitter=.5*chop+.34*ripple+.16*swell;
+  float threshold=.86-.35*shine;
+  float fleck=smoothstep(threshold,threshold+.045,glitter);
+  water+=vec3(.22,.38,.48)*shine*(.16+wave*.44);
+  water=mix(water,vec3(.86,.98,1.),fleck);
+  float air=1.-smoothstep(480.,1800.,cameraPosition.y);
+  float haze=smoothstep(450.,3350.,dist);
+  water=mix(water,vec3(.32,.56,.78),haze);
+  gl_FragColor=vec4(water,air*(1.-smoothstep(2600.,3750.,dist)));
+}`,
+  }),
+);
+ocean.renderOrder = -1;
+scene.add(ocean);
+
 const loader = new T.TextureLoader();
 const texture = (name) => loader.load("textures/" + name + ".jpg");
 const nightMap = texture("earth_nightmap");
@@ -145,6 +222,9 @@ function planet(label, name, x, y, z, radius, tint, tilt, phase) {
      color+=vec3(.02,.12,.29)*pow(rim,4.);
    }
    color+=glow*(.44*pow(rim,3.)+pow(rim,10.))*(.18+.58*sunlit);
+   float air=1.-smoothstep(480.,1800.,cameraPosition.y);
+   float mist=exp(-6.*max(-view.y,0.));
+   color+=air*(vec3(.04,.07,.15)+vec3(.28,.49,.63)*mist);
    gl_FragColor=vec4(color,1.);
  }`,
   });
@@ -168,6 +248,7 @@ function planet(label, name, x, y, z, radius, tint, tilt, phase) {
    }`,
     }),
   );
+  halo.renderOrder = -2;
   halo.scale.setScalar(1.13);
   group.add(halo);
   if (name === "saturn" || name === "uranus") {
@@ -191,6 +272,7 @@ function planet(label, name, x, y, z, radius, tint, tilt, phase) {
     }`,
       }),
     );
+    rings.renderOrder = -2;
     rings.rotation.x = 0.91;
     group.add(rings);
   }
@@ -215,8 +297,8 @@ planet(
   0.1,
   0.55,
 );
-planet("지구", "earth_daymap", 2450, -2820, -2350, 2320, 0x4bbfff, -0.35, 0.18);
-planet("달", "moon", 3420, 930, -4650, 236, 0x9487a4, 0.2, 0.37);
+planet("지구", "earth_daymap", 3280, 830, -3950, 1380, 0x4bbfff, -0.35, 0.18);
+planet("달", "moon", 1180, 1510, -4650, 236, 0x9487a4, 0.2, 0.37);
 planet("화성", "mars", -12500, 1250, 3700, 550, 0xff7550, -0.4, 0.54);
 planet("목성", "jupiter", 12400, -1150, 2750, 1970, 0xffc085, 0.12, 0.5);
 planet("토성", "saturn", -16800, 680, 10600, 1750, 0xffda98, 0.44, 0.42);
@@ -863,6 +945,7 @@ function advanceEnemy(enemy, dt) {
     offset.multiplyScalar(remaining ** 2).applyQuaternion(ship.quaternion);
     model.position.add(offset);
   }
+  model.position.y = max(16, model.position.y);
   model.lookAt(position);
   const bankIn = side * sin(PI * remaining) ** 2 * 0.78;
   model.rotateZ((bankIn + 0.32 * sin(clock * 1.6 + enemy.slot)) / (1 + kind));
@@ -1105,6 +1188,8 @@ function fly(dt) {
   if (mouse) pitch = ease(pitch, climb * 0.93, 4.0, dt);
   else if (climb) pitch = clamp(pitch + climb * 0.8 * dt, -1.35, 1.35);
   else pitch = ease(pitch, 0, 2.6, dt);
+  // Ease out of dives before skimming the water, even at full boost.
+  pitch = max(pitch, -max(0, position.y - 14) * 2.4 / speed);
   const distance = speed * dt;
   position.x -= sin(heading) * cos(pitch) * distance;
   position.z -= cos(heading) * cos(pitch) * distance;
@@ -1430,6 +1515,9 @@ function frame(now) {
   if (mode === "fly") updateTrails();
   for (const trail of trails)
     trail.ribbon.visible = mode !== "ready" && !cockpit;
+  // Draw the sea after the planets and their translucent halos.
+  ocean.position.set(camera.position.x, 0, camera.position.z);
+  ocean.visible = camera.position.y < 1800;
   sky.position.copy(camera.position);
   updateWorlds();
   updateDust();
