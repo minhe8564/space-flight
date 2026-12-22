@@ -319,7 +319,8 @@ onblur = () => {
 };
 let mouse = null;
 function axis(value) {
-  return Math.sign(value) * clamp((abs(value) - 0.065) / 0.85, 0, 1);
+  const travel = clamp((abs(value) - 0.1) / 0.9, 0, 1);
+  return Math.sign(value) * travel * (0.65 + 0.35 * travel);
 }
 const world = $("world");
 world.onpointerleave = () => {
@@ -353,13 +354,13 @@ function fly(dt) {
   const climb = drag?.dy ?? down("KeyW", "ArrowUp") - down("KeyS", "ArrowDown");
   boost = ease(boost, keys.has("Space") || touch.size > 1 ? 1 : 0, 3, dt);
   speed = ease(speed, 112 + 110 * boost - 25 * sin(pitch), 2, dt);
-  bank = ease(bank, -turn * 1.15, 4.6, dt);
-  roll += (down("KeyQ") - down("KeyE")) * dt * 3.8;
+  bank = ease(bank, -turn * 0.74, 3.7, dt);
+  roll += (down("KeyQ") - down("KeyE")) * dt * 2.2;
   if (!down("KeyQ", "KeyE"))
     roll = ease(Math.atan2(sin(roll), cos(roll)), 0, 5, dt);
-  heading += (sin(bank) * dt * 1.06 * 112) / speed;
-  if (mouse) pitch = ease(pitch, climb * 1.18, 4.4, dt);
-  else if (climb) pitch = clamp(pitch + climb * 1.06 * dt, -1.35, 1.35);
+  heading += (sin(bank) * dt * 0.87 * 112) / speed;
+  if (mouse) pitch = ease(pitch, climb * 0.72, 3.6, dt);
+  else if (climb) pitch = clamp(pitch + climb * 0.56 * dt, -1.35, 1.35);
   else pitch = ease(pitch, 0, 2.6, dt);
   const distance = speed * dt;
   position.x -= sin(heading) * cos(pitch) * distance;
